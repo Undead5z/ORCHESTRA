@@ -1,0 +1,28 @@
+# Implementation Plan
+
+This is the intended sequence. Only item 1 is implemented in this repository state.
+
+1. **Project initialization and AI connectivity — implemented**
+   - Monorepo layout, local environments, typed settings, FastAPI health checks, centralized OpenRouter client, temporary frontend, storage directories, tests, and documentation.
+2. **AI foundation and specialized agents — planned**
+   - Define agent contracts, prompts, capability policies, and manager/research/execution/critic/verification/reporting implementations.
+3. **Multi-agent orchestration engine — planned**
+   - Build explicit LangGraph state, routing, delegation, termination, and resumability semantics.
+4. **Real tool registry and execution — planned**
+   - Introduce allowlisted tools, input/output schemas, permissions, audit records, and bounded execution.
+5. **Autonomous correction and verification — planned**
+   - Feed critique and independent verification into bounded correction loops.
+6. **Database and persistent memory — planned**
+   - Add SQLAlchemy models, migrations, mission state, artifacts, source provenance, and retention policy.
+7. **Backend API and mission worker — planned**
+   - Add authenticated mission APIs, queue/worker lifecycle, streaming status, cancellation, and approval gates.
+8. **Complete frontend implementation — planned**
+   - Replace the startup page with accessible mission-control workflows and live execution monitoring.
+9. **Security, reliability and testing — planned**
+   - Threat model, secret management, authorization, observability, fault injection, integration and end-to-end tests.
+10. **Final deployment and demonstration — planned**
+    - Production packaging, deployment configuration, runbook, demo missions, and operational acceptance.
+
+## Phase gate
+
+Phase 1 live provider verification was completed on 2026-12-16. Phase 2 still must not start by simply filling placeholder directories; it requires explicit authorization and approved next-phase contracts.

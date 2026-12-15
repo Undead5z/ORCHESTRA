@@ -1,0 +1,55 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Python
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node and frontend outputs
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Runtime databases
+*.db
+*.sqlite
+*.sqlite3
+*-journal
+*-wal
+*-shm
+
+# Runtime storage (retain only required directory markers)
+storage/*
+!storage/uploads/
+!storage/artifacts/
+!storage/missions/
+!storage/logs/
+storage/uploads/*
+!storage/uploads/.gitkeep
+storage/artifacts/*
+!storage/artifacts/.gitkeep
+storage/missions/*
+!storage/missions/.gitkeep
+storage/logs/*
+!storage/logs/.gitkeep
+
+# Editor and system files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db

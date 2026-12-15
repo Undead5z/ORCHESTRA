@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orchestra-backend"
+version = "0.1.0"
+description = "ORCHESTRA backend foundation"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+  "fastapi==0.115.12",
+  "uvicorn[standard]==0.34.0",
+  "langgraph==0.3.34",
+  "openai==1.75.0",
+  "pydantic==2.11.3",
+  "pydantic-settings==2.8.1",
+  "SQLAlchemy==2.0.40",
+  "python-dotenv==1.1.0",
+  "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==8.3.5",
+  "pytest-asyncio==0.26.0",
+]
+data = [
+  "pandas==2.2.3",
+  "numpy==2.2.4",
+  "matplotlib==3.10.1",
+  "PyMuPDF==1.25.5",
+  "reportlab==4.3.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
