@@ -7,7 +7,7 @@ from app.core.config import BACKEND_DIR, Settings
 
 
 def test_settings_load_defaults_and_resolve_project_storage() -> None:
-    settings = Settings(openrouter_api_key=None)
+    settings = Settings(llm_provider="openrouter", openrouter_api_key=None)
 
     assert settings.app_name == "ORCHESTRA"
     assert settings.app_version == "0.1.0"
@@ -24,3 +24,5 @@ def test_invalid_configuration_is_rejected() -> None:
         Settings(port=0)
     with pytest.raises(ValidationError):
         Settings(log_level="VERBOSE")
+    with pytest.raises(ValidationError, match="loopback"):
+        Settings(llm_provider="ollama", ollama_base_url="http://192.168.1.10:11434")

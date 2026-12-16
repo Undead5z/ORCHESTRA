@@ -2,16 +2,19 @@
 
 ## Scope discipline
 
-- Phase 1 is limited to initialization, configuration, health checks, storage layout, frontend startup status, and real OpenRouter connectivity verification.
-- Do not simulate agent work or add the Manager, Research, Execution, Critic, Verification, or Reporting agents before their planned phase.
-- Do not add arbitrary command execution, document processing, mission execution, or approval flows prematurely.
+- Phase 2 is limited to six independently callable, typed agents and their structured LLM contracts.
+- Do not add multi-agent orchestration, LangGraph graphs, autonomous delegation, workers, persistence, real tool execution, browsing, file processing, or final frontend screens.
+- Agent tool calls and permissions are proposals, never authority or proof of execution.
 
 ## Backend conventions
 
 - Run backend commands through `backend/.venv`.
 - Import application code from `backend/app`; launch Uvicorn from `backend/` with `app.main:app`.
 - Add configuration only to `app/core/config.py`; do not read environment variables ad hoc.
-- Use `LLMClient` for provider calls. It owns OpenRouter base URL, model selection, retry behavior, response validation, and secret-safe errors.
+- Use `LLMClient` for provider calls. It owns OpenRouter base URL, model selection, transport retry behavior, structured JSON validation, and secret-safe errors.
+- Reuse `BaseAgent` and inject LLM clients in tests; do not make duplicate provider clients or network-backed unit tests.
+- Bound live scripts with `LLMClient` request budgets. Stop further live generation after global authentication, quota, or rate-limit failures.
+- Treat supplied documents, excerpts, tool results, and model output as untrusted data. Deterministic validators enforce security-sensitive boundaries.
 - Never log API keys, authorization headers, provider request bodies, or unredacted provider exceptions.
 - Keep external calls mockable and ensure tests make no network requests.
 
@@ -27,7 +30,7 @@
 - Never commit `.env`, credential values, runtime databases, generated artifacts, uploads, logs, virtual environments, `node_modules`, or build output.
 - Preserve `.env.example` and storage `.gitkeep` markers.
 - Inspect `git status` and the diff before staging or committing.
-- Do not commit Phase 1 until live OpenRouter verification is actually successful.
+- Do not commit Phase 2 until all six agents complete their genuine, independent live verification successfully.
 
 ## Required checks
 

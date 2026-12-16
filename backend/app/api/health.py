@@ -1,4 +1,4 @@
-"""Non-invasive application and provider-configuration health endpoints."""
+"""Non-invasive application and selected-provider health endpoints."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ class LLMHealthResponse(BaseModel):
     status: str
     configured: bool
     verified: bool
+    provider: str
+    model: str | None
     message: str
 
 
@@ -41,31 +43,13 @@ def health(request: Request) -> HealthResponse:
 @router.get("/llm", response_model=LLMHealthResponse)
 def llm_health(request: Request) -> LLMHealthResponse:
     settings = _settings(request)
-    llm_client = _llm_client(request)
-    if not settings.openrouter_api_key:
-        return LLMHealthResponse(
-            status="missing_api_key",
-            configured=False,
-            verified=False,
-            message="OPENROUTER_API_KEY is not configured. Live AI operations are unavailable.",
-        )
-    if not settings.llm_model.strip():
-        return LLMHealthResponse(
-            status="configuration_incomplete",
-            configured=False,
-            verified=False,
-            message="LLM_MODEL is not configured. Live AI operations are unavailable.",
-        )
-    if llm_client.is_verified:
-        return LLMHealthResponse(
-            status="verified",
-            configured=True,
-            verified=True,
-            message="OpenRouter connectivity was verified during this application process.",
-        )
+    client = _llm_client(request)
+    status, configured, message = client.provider_status()
     return LLMHealthResponse(
-        status="configured_unverified",
-        configured=True,
-        verified=False,
-        message="OpenRouter is configured but live connectivity has not been verified in this process.",
+        status=status,
+        configured=configured,
+        verified=client.is_verified,
+        provider=settings.llm_provider,
+        model=settings.default_model or None,
+        message=message,
     )

@@ -1,11 +1,11 @@
 # Implementation Plan
 
-This is the intended sequence. Only item 1 is implemented in this repository state.
+This is the intended sequence. Items 1 and 2 are implemented and live-verified with the local Ollama provider.
 
 1. **Project initialization and AI connectivity — implemented**
    - Monorepo layout, local environments, typed settings, FastAPI health checks, centralized OpenRouter client, temporary frontend, storage directories, tests, and documentation.
-2. **AI foundation and specialized agents — planned**
-   - Define agent contracts, prompts, capability policies, and manager/research/execution/critic/verification/reporting implementations.
+2. **AI foundation and specialized agents — implemented and verified**
+   - Typed contracts, prompts, capability policies, structured-output validation, provider-independent Ollama/OpenRouter support, and all six agent implementations are present. `qwen2.5:7b` passed compatibility checks and genuine all-agent local verification; see `PHASE_02_VERIFICATION.md`.
 3. **Multi-agent orchestration engine — planned**
    - Build explicit LangGraph state, routing, delegation, termination, and resumability semantics.
 4. **Real tool registry and execution — planned**

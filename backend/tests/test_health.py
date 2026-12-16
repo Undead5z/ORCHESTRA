@@ -14,7 +14,7 @@ def test_health_endpoint_returns_application_identity() -> None:
 
 
 def test_llm_health_reports_missing_key_without_network_request() -> None:
-    app = create_app(Settings(openrouter_api_key=None))
+    app = create_app(Settings(llm_provider="openrouter", openrouter_api_key=None))
     with TestClient(app) as client:
         response = client.get("/api/health/llm")
 

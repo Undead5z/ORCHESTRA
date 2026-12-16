@@ -1,7 +1,8 @@
-"""Perform an explicit, billable OpenRouter connectivity check."""
+"""Perform an explicit real connectivity check for the selected provider."""
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -17,33 +18,28 @@ USER_MESSAGE = "Briefly explain your role."
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--provider", choices=["openrouter", "ollama"])
+    args = parser.parse_args()
     settings = get_settings()
-    if not settings.openrouter_api_key:
-        print("Live connectivity verification is blocked: OPENROUTER_API_KEY is not set.", file=sys.stderr)
-        print("Add a valid key to backend/.env, then run: .venv\\Scripts\\python scripts\\check_llm.py", file=sys.stderr)
+    if args.provider:
+        settings = settings.model_copy(update={"llm_provider": args.provider})
+    if not settings.is_llm_configured:
+        print(f"Live connectivity verification is blocked: {settings.llm_provider} configuration is incomplete.", file=sys.stderr)
         return 2
-    if not settings.llm_model.strip():
-        print("Live connectivity verification is blocked: LLM_MODEL is not set.", file=sys.stderr)
-        return 2
-
     try:
-        response = LLMClient(settings).complete(
-            system_message=SYSTEM_MESSAGE,
-            user_message=USER_MESSAGE,
+        response = LLMClient(settings, request_budget=1).complete(
+            system_message=SYSTEM_MESSAGE, user_message=USER_MESSAGE,
         )
     except LLMError as exc:
         print(f"Live connectivity verification failed: {exc}", file=sys.stderr)
         return 1
-
     print("Live connectivity verification succeeded.")
+    print(f"Provider: {settings.llm_provider}")
     print(f"Model: {response.model}")
+    print(f"Finish reason: {response.finish_reason or 'unavailable'}")
     print(f"Duration: {response.duration_seconds:.2f}s")
-    print(
-        "Token usage: "
-        f"prompt={response.prompt_tokens if response.prompt_tokens is not None else 'unavailable'}, "
-        f"completion={response.completion_tokens if response.completion_tokens is not None else 'unavailable'}, "
-        f"total={response.total_tokens if response.total_tokens is not None else 'unavailable'}"
-    )
+    print(f"Token usage: prompt={response.prompt_tokens}, completion={response.completion_tokens}, total={response.total_tokens}")
     print(f"Response: {response.content}")
     return 0
 

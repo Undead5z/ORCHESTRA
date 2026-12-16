@@ -32,6 +32,10 @@ The client creates the SDK with its built-in retries disabled, then applies at m
 
 `GET /api/health/llm` never contacts OpenRouter. It reports `missing_api_key`, `configured_unverified`, or `verified` only after a successful request from the active process. The standalone check is deliberately separate because it performs a real request.
 
+## Phase 2 agent foundation
+
+`app/agents/base.py` provides one synchronous, dependency-injected execution boundary. The six concrete agents use their own versioned prompts and schemas, while `AgentRegistry` exposes their metadata and `AgentService` invokes exactly one selected agent. `LLMClient.complete_structured` handles JSON parsing, Pydantic validation, bounded correction requests, and usage aggregation. Future asynchronous API routes must run this synchronous client outside the FastAPI event loop.
+
 ## Deferred boundaries
 
-No database schema, LangGraph graph, agent logic, tools, mission queue, authorization, human approval, or persistent connectivity-verification record exists in Phase 1.
+No database schema, LangGraph graph, multi-agent delegation, tools, mission queue, authorization, human approval, or persistent connectivity-verification record exists in Phase 2.
