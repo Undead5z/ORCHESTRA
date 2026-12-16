@@ -2,9 +2,9 @@
 
 ## Scope discipline
 
-- Phase 2 is limited to six independently callable, typed agents and their structured LLM contracts.
-- Do not add multi-agent orchestration, LangGraph graphs, autonomous delegation, workers, persistence, real tool execution, browsing, file processing, or final frontend screens.
-- Agent tool calls and permissions are proposals, never authority or proof of execution.
+- Phase 3 adds bounded in-memory LangGraph orchestration over the six existing agents.
+- Do not add persistence, workers, real tool execution, browsing, file processing, arbitrary code execution, or final frontend screens.
+- Agent plans, tool calls, and permissions are untrusted proposals; lifecycle, routing, and runtime state remain application-controlled.
 
 ## Backend conventions
 
@@ -30,7 +30,7 @@
 - Never commit `.env`, credential values, runtime databases, generated artifacts, uploads, logs, virtual environments, `node_modules`, or build output.
 - Preserve `.env.example` and storage `.gitkeep` markers.
 - Inspect `git status` and the diff before staging or committing.
-- Do not commit Phase 2 until all six agents complete their genuine, independent live verification successfully.
+- Do not commit Phase 3 until bounded LangGraph scenarios and all automated checks pass.
 
 ## Required checks
 

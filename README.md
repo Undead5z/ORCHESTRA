@@ -8,7 +8,7 @@ Implemented:
 - React + TypeScript + Vite frontend with Tailwind CSS v4, shadcn/ui configuration, Lucide, React Router, ESLint, and a minimal connectivity page.
 - FastAPI backend with typed Pydantic Settings, CORS, structured logging, lifespan initialization, OpenAPI, health routes, and storage directories.
 - A reusable provider-neutral LLM client: native Ollama `/api/chat` integration, retained OpenRouter path, typed structured-output validation, bounded retry, and credential-safe errors.
-- Six independently callable, role-specific agents with typed contracts, registry, service, structured JSON validation, and deterministic safety checks.
+- Six independently callable agents plus a bounded in-memory LangGraph MissionService with validated planning, sequential dependency scheduling, lifecycle routing, events, budgets, cancellation, review, verification, and reporting.
 - Unit tests that mock provider calls only, plus real opt-in LLM and agent verification scripts.
 - Local Ollama `qwen2.5:7b` compatibility and all six agent families verified on 2026-12-16; see `docs/PHASE_02_VERIFICATION.md`.
 

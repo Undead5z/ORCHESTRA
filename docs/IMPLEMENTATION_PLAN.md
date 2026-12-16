@@ -1,13 +1,13 @@
 # Implementation Plan
 
-This is the intended sequence. Items 1 and 2 are implemented and live-verified with the local Ollama provider.
+This is the intended sequence. Items 1–3 are implemented; Phase 3 adds bounded in-memory LangGraph execution.
 
 1. **Project initialization and AI connectivity — implemented**
    - Monorepo layout, local environments, typed settings, FastAPI health checks, centralized OpenRouter client, temporary frontend, storage directories, tests, and documentation.
 2. **AI foundation and specialized agents — implemented and verified**
    - Typed contracts, prompts, capability policies, structured-output validation, provider-independent Ollama/OpenRouter support, and all six agent implementations are present. `qwen2.5:7b` passed compatibility checks and genuine all-agent local verification; see `PHASE_02_VERIFICATION.md`.
-3. **Multi-agent orchestration engine — planned**
-   - Build explicit LangGraph state, routing, delegation, termination, and resumability semantics.
+3. **Multi-agent orchestration engine — implemented**
+   - Compiled LangGraph state graph, deterministic lifecycle/routing, validated Manager plans, sequential dependency scheduling, scoped handoffs, budgets, cancellation, events, and in-memory MissionService. Persistence and resumability remain deferred.
 4. **Real tool registry and execution — planned**
    - Introduce allowlisted tools, input/output schemas, permissions, audit records, and bounded execution.
 5. **Autonomous correction and verification — planned**

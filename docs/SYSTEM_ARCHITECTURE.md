@@ -36,6 +36,10 @@ The client creates the SDK with its built-in retries disabled, then applies at m
 
 `app/agents/base.py` provides one synchronous, dependency-injected execution boundary. The six concrete agents use their own versioned prompts and schemas, while `AgentRegistry` exposes their metadata and `AgentService` invokes exactly one selected agent. `LLMClient.complete_structured` handles JSON parsing, Pydantic validation, bounded correction requests, and usage aggregation. Future asynchronous API routes must run this synchronous client outside the FastAPI event loop.
 
+## Phase 3 orchestration
+
+`MissionService` invokes the compiled LangGraph workflow over isolated in-memory state. The validated Manager plan can schedule only Researcher and Executor runtime tasks. The scheduler is dependency-aware and sequential; Critic, Verifier, and Reporter run as lifecycle-owned stages. Application code enforces routing, lifecycle transitions, budgets, cancellation, and final status. See `ORCHESTRATION_ENGINE.md`.
+
 ## Deferred boundaries
 
-No database schema, LangGraph graph, multi-agent delegation, tools, mission queue, authorization, human approval, or persistent connectivity-verification record exists in Phase 2.
+No database schema, persistent graph checkpoint, real tool execution, mission worker, authorization, human approval, or complete mission API exists in Phase 3.

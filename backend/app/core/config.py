@@ -66,6 +66,12 @@ class Settings(BaseSettings):
 
     max_agent_steps: int = Field(default=30, ge=1, le=500)
     max_correction_attempts: int = Field(default=3, ge=0, le=20)
+    max_mission_tasks: int = Field(default=15, ge=1, le=100)
+    max_mission_steps: int = Field(default=60, ge=1, le=500)
+    max_mission_agent_calls: int = Field(default=20, ge=1, le=100)
+    max_mission_generation_requests: int = Field(default=30, ge=1, le=200)
+    max_mission_total_tokens: int = Field(default=50000, ge=1, le=1_000_000)
+    mission_timeout_seconds: int = Field(default=900, ge=1, le=3600)
     database_url: str = "sqlite:///./orchestra.db"
     log_level: str = "INFO"
 
