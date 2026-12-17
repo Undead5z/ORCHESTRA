@@ -98,7 +98,7 @@ def chart(ws,mission,args):
     if len(frame)>ws.settings.max_chart_data_points: raise ValueError("chart_data_limit_exceeded")
     if x not in frame or y not in frame or kind not in {"bar","line","scatter","histogram","pie"}:raise ValueError("Invalid chart arguments.")
     if args.get("aggregate"):
-        frame=frame.groupby(x,as_index=False)[y].agg(args["aggregate"])
+        frame=frame.groupby(x,as_index=False,dropna=False)[y].agg(args["aggregate"])
     fig,ax=plt.subplots(figsize=(8,5));
     if kind=="bar":ax.bar(frame[x].astype(str),frame[y])
     elif kind=="line":ax.plot(frame[x],frame[y])

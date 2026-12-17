@@ -11,6 +11,7 @@ def deliver(runtime, executor, *, partial=False):
     cited = {ref for task in runtime.tasks.values() for ref in task.evidence_references}
     records = [r for r in runtime.tool_results if r["result_id"] in cited and r["metadata"]["status"]=="succeeded"]
     published = []
+    report["artifact_references"] = []
 
     def call(role, tool, **args):
         invocation = ToolInvocation(mission_id=mid,agent_role=role,tool_id=tool,arguments=args)
@@ -71,9 +72,35 @@ def deliver(runtime, executor, *, partial=False):
                 add("Grouped results ("+data["operation"]+")",["   /   ".join(f"{k}: {v}" for k,v in row.items()) for row in data["rows"]])
         add("Sources",[f"{v['filename']}  {k}" for k,v in runtime.inputs.items()]
             + [s.source_id for s in request.source_excerpts])
+        if report.get("numbers_checked"):
+            add("Calculation references", [f"{r['metadata']['tool_id']}: {r['result_id']}" for r in records])
         if not partial:
             add("Conclusion",report.get("verified_conclusions") or [s["content"] for s in report.get("sections",[])])
         add("Limitations",runtime.limitations+([] if partial else report.get("limitations",[])))
         publish(AgentRole.REPORTER,"generate_pdf_report",title="Evidence report - review pending" if partial else report["report_title"][:160],
                 sections=sections,chart_id=chart,result_ids=[r["result_id"] for r in records])
-    report["artifact_references"]=published
+    # Recheck the registered set after all writes, including any embedded chart.
+    import fitz
+    from PIL import Image
+    if len(set(published)) != int(request.pdf_report) + int(request.comparison_chart):
+        raise ValueError("Incomplete publication")
+    for key in published:
+        artifact = executor.workspace.verify_artifact(mid, key)
+        path = executor.workspace.resolve(mid, key)
+        if key == chart:
+            if artifact.media_type != "image/png":
+                raise ValueError("Wrong chart type")
+            with Image.open(path) as image:
+                if image.format != "PNG":
+                    raise ValueError("Unreadable chart")
+                image.load()
+        else:
+            if artifact.media_type != "application/pdf":
+                raise ValueError("Wrong report type")
+            with fitz.open(path) as doc:
+                text = " ".join(" ".join(page.get_text() for page in doc).split())
+                if any(s.split("\n",1)[0] not in text for s in sections if s.startswith(("Objective", "Evidence\n", "Grouped results", "Sources\n"))):
+                    raise ValueError("Missing report sections")
+                if not text or "Objective" not in text or (chart and not any(page.get_images() for page in doc)):
+                    raise ValueError("Missing report content")
+    report["artifact_references"] = published

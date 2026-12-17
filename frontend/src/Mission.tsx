@@ -21,6 +21,12 @@ import {
 import { Badge, Notice, Roster } from "./App";
 function explanation(text: string) {
   const messages: Record<string, string> = {
+    invalid_arguments: "The proposal had invalid tool arguments.",
+    outside_analysis: "This operation did not match the requested analysis.",
+    duplicate_success:
+      "Skipped a repeated operation because its result was already available.",
+    invalid_file_reference:
+      "The tool could not access the supplied file reference.",
     task_tool_budget_exhausted:
       "The task reached its tool limit before analysis finished. Try a narrower objective with one file.",
     mission_tool_budget_exhausted:
@@ -472,10 +478,33 @@ function Timeline({ events }: { events: Result["events"] }) {
 function Findings({ r }: { r: Result }) {
   const report = r.report,
     files = useLoad(useCallback(() => api.files(r.mission_id), [r.mission_id]));
-  const notes = new Set([
+  const recovered = Object.entries(r.operations ?? {}).filter(
+    ([, state]) => state === "recovered",
+  );
+  const seen = new Set<string>();
+  function distinct(items: string[]) {
+    return items
+      .flatMap((item) => item.split(/(?<=[.!?])\s+(?=[A-Z])/))
+      .map(explanation)
+      .filter((text) => {
+        const key = text
+          .toLowerCase()
+          .replace(/^the\s+/, "")
+          .replace(/[^a-z0-9]+/g, " ")
+          .trim();
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  }
+  const unresolved = distinct([
     ...r.summary.limitations,
-    ...(report?.limitations || []),
-    ...(report?.unverified_findings || []),
+    ...(report?.unresolved ?? []),
+    ...(report?.unverified_findings ?? []),
+  ]);
+  const warnings = distinct([
+    ...(report?.review_warnings ?? []),
+    ...(report?.limitations ?? []),
   ]);
   return (
     <>
@@ -485,13 +514,43 @@ function Findings({ r }: { r: Result }) {
           Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
           <Badge s={r.verification_verdict || "Unavailable"} />
         </div>
-        {Array.from(notes).map((n) => (
-          <div className="warning" key={n}>
-            {explanation(n)}
-          </div>
-        ))}
+        {unresolved.length > 0 && (
+          <>
+            <h4>Unresolved issues</h4>
+            {unresolved.map((n) => (
+              <div className="warning" key={n}>
+                {n}
+              </div>
+            ))}
+          </>
+        )}
+        {recovered.length > 0 && (
+          <>
+            <h4>Recovered operations</h4>
+            {recovered.map(([id]) => (
+              <p key={id}>
+                {id.replaceAll("_", " ").replace("/", " / ")} succeeded on
+                retry. Earlier attempts remain in the timeline.
+              </p>
+            ))}
+          </>
+        )}
+        {warnings.length > 0 && (
+          <>
+            <h4>Model review notes</h4>
+            {warnings.map((n) => (
+              <p key={n}>{n}</p>
+            ))}
+          </>
+        )}
       </section>
       <h3>Tool evidence & citations</h3>
+      {report?.numbers_checked && (
+        <p>
+          Totals, grouped values and ranking independently checked against the
+          input file.
+        </p>
+      )}
       {report?.validated_research
         ?.flatMap((s) => s.findings)
         .map((c, i) => (
@@ -530,7 +589,9 @@ function Findings({ r }: { r: Result }) {
           ))}
         </details>
       )}
-      <h3>Deliverables</h3>
+      <h3>
+        Deliverables{files.data ? " (" + files.data.length + " available)" : ""}
+      </h3>
       <Notice {...files} />
       {files.data?.length === 0 && <p>No authorized files available.</p>}
       {files.data?.map((f) => (

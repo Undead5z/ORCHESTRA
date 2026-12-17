@@ -52,6 +52,9 @@ type Activity = {
   metadata: { tool_id?: string; code?: string };
 };
 type Report = {
+  unresolved?: string[];
+  review_warnings?: string[];
+  numbers_checked?: boolean;
   report_title: string;
   executive_summary: string;
   key_findings: string[];
@@ -68,6 +71,7 @@ type Report = {
   }[];
 };
 export type Result = {
+  operations: Record<string, "pending" | "failed" | "recovered" | "satisfied">;
   status: string;
   mission_id: string;
   summary: Mission;

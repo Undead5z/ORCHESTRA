@@ -9,6 +9,7 @@ from typing import Any
 from app.core.llm import LLMClient, LLMError, request_meter
 from app.core.exceptions import AgentExecutionException
 from app.services.workspace_service import WorkspaceError
+from app.orchestration.governance import review_objective, reconcile, verify_numbers
 from app.orchestration.requirements import accepts, covers, required_tools, grouped_analysis, grouped_findings
 from app.schemas.events import MissionEventType as Event
 
@@ -359,6 +360,8 @@ class OrchestrationNodes:
                 result = self.tool_executor.execute(invocation, notify=lambda kind: emit(Event(kind), **ids))
                 runtime.tool_results.append(result.model_dump(mode="json"))
                 ids["result_id"] = result.result_id
+                if result.error:
+                    ids["code"] = result.error.code
                 emit(Event("tool_"+{"succeeded":"completed","rejected":"rejected","failed":"failed"}[result.metadata.status.value]), **ids)
                 for artifact in result.artifacts:
                     emit(Event.ARTIFACT_GENERATED, artifact_id=artifact.artifact_id, **ids)
@@ -389,7 +392,9 @@ class OrchestrationNodes:
                     runtime.limitations.append("The grouped values could not be reconciled with the total.")
                     break
                 task.evidence_references = refs
-                interpretation = " ".join(numeric)
+                references = [f"Source: {analysis['inspect_csv']['file_id']}"]
+                references.extend(f"{tool}: {record.result_id}" for tool, record in collected.items())
+                interpretation = "\n".join(numeric + references)
                 transition_task(task, RuntimeTaskStatus.COMPLETED)
                 emit(Event.COMPLETION_ACCEPTED, results=refs)
                 break
@@ -409,6 +414,15 @@ class OrchestrationNodes:
              Event.TASK_FAILED if task.status == RuntimeTaskStatus.FAILED else Event.TASK_BLOCKED)
         return self._state(runtime)
 
+    def _review_evidence(self, runtime):
+        evidence = list(runtime.definition.input.evidence)
+        evidence.extend(EvidenceReference(source_id=item.source_id, excerpt=item.content)
+                        for item in runtime.definition.input.source_excerpts)
+        for item in self.context.results(runtime):
+            if item.trusted and item.output_reference:
+                evidence.append(EvidenceReference(source_id=item.output_reference, excerpt=item.summary))
+        return evidence
+
     def review(self, state: GraphState) -> GraphState:
         runtime=state["runtime"]
         if not self._tick(runtime): return self._state(runtime)
@@ -418,14 +432,16 @@ class OrchestrationNodes:
         summaries = self.context.validated_research(runtime)
         candidate_text = str(candidate)
         if any(output.get("numeric_findings") for output in runtime.outputs.values()):
-            candidate_text += " Requested files are generated and validated by the application after review."
+            candidate_text = "\n".join(o["interpretation"] for o in runtime.outputs.values())
         if summaries and len(summaries) == len(runtime.tasks):
             # Typed findings already travel in validated_research. Review the
             # rendered deliverable without embedding a Python repr inside JSON.
             candidate_text = " ".join(s.rendered_summary for s in summaries)
         requested = runtime.definition.input.requested_deliverables + [s.requirement for s in summaries]
-        supplied_evidence = runtime.definition.input.evidence + [EvidenceReference(source_id=item.source_id, excerpt=item.content) for item in runtime.definition.input.source_excerpts]
-        result=self._invoke(runtime, AgentRole.CRITIC, CriticInput(validated_research=summaries, mission_objective=runtime.definition.input.objective, task_requirements=requested, expected_deliverables=requested, candidate_output=candidate_text, evidence=supplied_evidence, tool_results=self.context.results(runtime), quality_criteria=["Do not claim unexecuted tools or unsupported evidence."]))
+        if any(o.get("numeric_findings") for o in runtime.outputs.values()):
+            requested.append(review_objective(runtime))
+        supplied_evidence = self._review_evidence(runtime)
+        result=self._invoke(runtime, AgentRole.CRITIC, CriticInput(validated_research=summaries, mission_objective=review_objective(runtime), task_requirements=requested, expected_deliverables=requested, candidate_output=candidate_text, evidence=supplied_evidence, tool_results=self.context.results(runtime), quality_criteria=["Do not claim unexecuted tools or unsupported evidence."]))
         if result and result.output: runtime.critic=result.output.model_dump(mode="json"); runtime.event(MissionEventType.REVIEW_COMPLETED, "Critic review completed.")
         elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("review_failed", "Critic review failed.")
         return self._state(runtime)
@@ -442,13 +458,15 @@ class OrchestrationNodes:
         if len(values) > 1:
             checks.append(VerificationCheck(check_id="supplied_contradiction", description="Contradictory supplied revenue values", expected_condition="No unresolved contradictory values", observed_result="Multiple values: " + ", ".join(sorted(values)), verification_method="supplied excerpt comparison", status=CheckStatus.UNVERIFIED, mandatory=True))
             runtime.limitations.append("Supplied evidence contains unresolved contradictory revenue values.")
-        supplied_evidence = runtime.definition.input.evidence + [EvidenceReference(source_id=item.source_id, excerpt=item.content) for item in runtime.definition.input.source_excerpts]
-        candidate_deliverables = [task.definition.expected_output for task in runtime.tasks.values() if task.status == RuntimeTaskStatus.COMPLETED]
-        candidate_deliverables.extend(t.output["interpretation"] for t in runtime.tasks.values()
-                                      if (t.output or {}).get("numeric_findings"))
+        supplied_evidence = self._review_evidence(runtime)
+        candidate_deliverables = [task.definition.expected_output for task in runtime.tasks.values()
+                                  if task.status == RuntimeTaskStatus.COMPLETED and not (task.output or {}).get("numeric_findings")]
+        numeric = [t.output["interpretation"] for t in runtime.tasks.values()
+                   if (t.output or {}).get("numeric_findings")]
+        candidate_deliverables.extend(numeric)
         candidate_deliverables.extend(s.rendered_summary for s in self.context.validated_research(runtime))
         research_summaries = [str(output.get("research_summary", "")) for output in runtime.outputs.values() if output.get("research_summary")]
-        result=self._invoke(runtime, AgentRole.VERIFIER, VerificationInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, success_criteria=runtime.definition.input.success_criteria.required_deliverables, candidate_findings=runtime.research_findings + research_summaries, candidate_deliverables=candidate_deliverables, evidence=supplied_evidence, tool_results=self.context.results(runtime), deterministic_checks=checks, critic_feedback=runtime.critic))
+        result=self._invoke(runtime, AgentRole.VERIFIER, VerificationInput(validated_research=self.context.validated_research(runtime), mission_objective=review_objective(runtime), success_criteria=runtime.definition.input.success_criteria.required_deliverables, candidate_findings=runtime.research_findings + research_summaries + numeric, candidate_deliverables=candidate_deliverables, evidence=supplied_evidence, tool_results=self.context.results(runtime), deterministic_checks=checks, critic_feedback=runtime.critic))
         if result and result.output: runtime.verification=result.output.model_dump(mode="json"); runtime.event(MissionEventType.VERIFICATION_COMPLETED, "Verification completed.")
         elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("verification_failed", "Verification failed.")
         return self._state(runtime)
@@ -460,13 +478,14 @@ class OrchestrationNodes:
         runtime.event(MissionEventType.REPORTING_STARTED, "Reporting started.")
         verification=VerificationOutput.model_validate(runtime.verification) if runtime.verification else None
         if verification is None: runtime.fail("verification_missing", "No verification output is available."); return self._state(runtime)
-        result=self._invoke(runtime, AgentRole.REPORTER, ReportingInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, research_findings=runtime.research_findings, execution_results=self.context.results(runtime), critic_feedback=runtime.critic, verification_results=verification, artifact_references=[a["artifact_id"] for r in runtime.tool_results for a in r["artifacts"]], source_references=runtime.input_file_ids+[r.output_reference for r in self.context.results(runtime) if r.trusted and r.output_reference]+[item.source_id for item in runtime.definition.input.source_excerpts]+[item.source_id for item in runtime.definition.input.evidence], constraints=runtime.definition.input.constraints))
+        result=self._invoke(runtime, AgentRole.REPORTER, ReportingInput(validated_research=self.context.validated_research(runtime), mission_objective=review_objective(runtime), research_findings=runtime.research_findings, execution_results=self.context.results(runtime), critic_feedback=runtime.critic, verification_results=verification, artifact_references=[a["artifact_id"] for r in runtime.tool_results for a in r["artifacts"]], source_references=runtime.input_file_ids+[r.output_reference for r in self.context.results(runtime) if r.trusted and r.output_reference]+[item.source_id for item in runtime.definition.input.source_excerpts]+[item.source_id for item in runtime.definition.input.evidence], constraints=runtime.definition.input.constraints))
         if result and result.output:
             runtime.report = result.output.model_dump(mode="json")
             for task in runtime.tasks.values():
                 numeric = (task.output or {}).get("numeric_findings")
                 if numeric:
                     runtime.report.update(report_title="Grouped analysis", executive_summary=numeric[0],
+                                          evidence_references=runtime.input_file_ids + task.evidence_references,
                                           key_findings=numeric[1:], verified_conclusions=[], sections=[])
             summaries = self.context.validated_research(runtime)
             if summaries:
@@ -487,7 +506,7 @@ class OrchestrationNodes:
         report = runtime.report or {}
         revision = review.get("verdict") == "revision_required" or bool(review.get("missing_requirements"))
         incomplete = report.get("completion_status","").lower() in {
-            "revision_required", "in_progress", "incomplete", "failed", "blocked", "partially_completed"}
+            "revision_required", "partial", "in_progress", "incomplete", "failed", "blocked", "partially_completed"}
         issues = review.get("issues", [])
         if (revision and issues and all(i["severity"]=="low" and i["category"].lower() in
                 {"formatting","presentation","typography"} for i in issues)
@@ -509,6 +528,18 @@ class OrchestrationNodes:
         has_evidence = report.get("validated_research") or any(
             r["metadata"]["tool_id"] == "group_data" and r["metadata"]["status"] == "succeeded"
             for r in runtime.tool_results)
+        resolved = False
+        if complete_tasks and runtime.report is not None:
+            try:
+                numerical = verify_numbers(runtime, self.tool_executor)
+            except (ValueError, KeyError, OSError, WorkspaceError):
+                runtime.fail("evidence_mismatch", "The analysis could not be confirmed against its input.")
+                return self._state(runtime)
+            resolved = reconcile(runtime, numerical)
+            if resolved and not conditions["unsupported"] and not mandatory_not_passed and not critical_review_issue:
+                partial = False
+            if report["unverified_findings"] or report["unresolved"]:
+                partial = True
         if complete_tasks and (not partial or has_evidence):
             if request.pdf_report or request.comparison_chart:
                 from app.orchestration.delivery import deliver
@@ -529,6 +560,9 @@ class OrchestrationNodes:
             runtime.status = MissionStatus.PARTIALLY_COMPLETED
         else:
             runtime.status = MissionStatus.COMPLETED
+        conditions["review_reconciled"] = resolved and not partial
+        if runtime.report is not None:
+            runtime.report["completion_status"] = runtime.status.value
         event=MissionEventType.MISSION_COMPLETED if runtime.status==MissionStatus.COMPLETED else MissionEventType.MISSION_FINALIZED
         runtime.event(event, f"Mission finalized as {runtime.status.value}.", metadata=conditions)
         return self._state(runtime)

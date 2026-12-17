@@ -50,3 +50,24 @@ One fresh browser mission, `mission_d889ed326c9a42508f83f15aa6553b16`, used the 
 The Executor completed one of one tasks with three calls (inspection, statistics and grouped sum). Delivery and validation used four separate calls. Independent CSV totals matched the task and PDF. Laptop led at 250,000, followed by Keyboard at 13,500 and Mouse at 9,000, for 272,500 overall. Both browser downloads matched the artifact SHA-256 values. The review flagged a missing chart before publication. The downloaded two-page PDF contains the chart on page two. Status remained partially_completed with revision requested and verification inconclusive.
 
 This run used seven local generation requests, zero corrections and 12,530 tokens outside the historical ledger, which stayed at 79. A poll during delivery exposed partial status before files were ready. After the run, publication ordering was corrected and tested deterministically for both approved and partial outcomes. No second live generation run was made.
+
+## Governance and delivery investigation
+
+The running API for mission `52d0cbbc8f054882ba2b2512654e46dc` (ID suffix) recorded a rejected proposal at event 24, before authorization. It did not include the invalid field. The corrected grouping succeeded at event 34. Review ran at events 38–45. Both files were generated and validated at events 50–55, after review. The old review context mixed rejected attempts with accepted evidence and asked for deliverables before publication.
+
+The updated process keeps the event history, presents accepted records to the reviewers, checks source statistics and group membership independently, and separates publication from content review. Missing or corrupt mandatory files block completion. Original model verdicts remain visible. The results page distinguishes recovered attempts and review notes from unresolved requirements.
+
+The first five local browser checks on intermediate builds remained partial. Each used the supplied CSV and requested both outputs. Their individual Ollama generation counts are separate from the historical ledger.
+
+| Mission ID suffix | Calls | Review issue investigated |
+| --- | ---: | --- |
+| 55b6a40c8fca4c6293492d0ef16a75d6 | 5 | Candidate lacked explicit references |
+| e019a3c6bfd842089b53a9feb46a9a79 | 6 | Disputed presence of a group |
+| a33d0d35f27d404a8edce37357f16e85 | 7 | Suggested additional monthly grouping |
+| 4a7ff336153342aa962d012f0f2abdec | 6 | Empty review evidence list |
+| ab6f02440326423294a892a98733fa66 | 6 | Disputed completeness of grouped values |
+| 057572a1f3f24574a92a7fa92b066528 | 7 | Disputed support for individual product amounts |
+
+The sixth genuine browser run remained partially completed. Its initial grouping proposal was rejected for invalid arguments and the corrected grouping was accepted. Both authorized files were downloaded and their hashes matched. The PDF included the chart, all three product amounts, the 272,500 total and the Laptop ranking. These six normal local runs used 37 calls in total, separate from the unchanged 79 historical slots.
+
+After the final reconciliation adjustment, a controlled integration run with the same sales CSV, recorded objections and deterministic provider responses completed and produced both files. This was not a new live success. Unknown or mixed review objections can still result in partial completion. The final regression had 236 passes and one Windows symlink skip. All 18 standalone tools, pip check, frontend lint and production build passed.

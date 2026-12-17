@@ -133,6 +133,7 @@ class MissionSummary(BaseModel):
 
 
 class MissionResult(BaseModel):
+    operations: dict[str, str] = Field(default_factory=dict)
     tool_executions: int = 0
     numerical_results: list[dict[str, Any]] = Field(default_factory=list)
     verification_verdict: str | None = None

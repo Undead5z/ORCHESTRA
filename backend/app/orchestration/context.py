@@ -69,11 +69,18 @@ class MissionContextBuilder:
             if tasks is not None and task.task_id not in tasks:
                 continue
             success = meta["status"] == "succeeded"
-            if success and task.evidence_references and result["result_id"] not in task.evidence_references:
+            if task.evidence_references and result["result_id"] not in task.evidence_references:
                 continue
             summary = str(dict(task=task.task_id, status=task.status.value, arguments=meta["validated_arguments"],
                                artifacts=[a["artifact_id"] for a in result["artifacts"]],
                                error=result["error"], data=result["data"] if success else {}))
+            if success and meta["tool_id"] == "inspect_csv" and (task.output or {}).get("numeric_findings"):
+                # Discovery samples are not aggregate evidence. Only expose the
+                # requested dimensions and source size to downstream reviewers.
+                from app.orchestration.requirements import grouped_analysis
+                group = grouped_analysis(runtime)["group_data"]
+                summary = str(dict(rows=result["data"]["rows"], measure=group["column"],
+                                   grouping=group["group_by"], operation=group["operation"]))
             if success and meta["tool_id"]=="group_data" and result["data"]["rows"]:
                 column=meta["validated_arguments"]["column"]
                 top=max(result["data"]["rows"],key=lambda row:row[column])

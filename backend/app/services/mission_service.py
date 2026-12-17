@@ -78,7 +78,8 @@ class MissionService:
         numbers = [dict(result_id=item["result_id"], tool=item["metadata"]["tool_id"], data=item["data"])
                    for item in runtime.tool_results if item["metadata"]["status"] == "succeeded"
                    and item["metadata"]["tool_id"] in {"calculate","calculate_statistics","group_data"}]
-        return MissionResult(tool_executions=self.workspace.budgets.get(mission_id,{}).get("executions",0),
+        from app.orchestration.governance import operations
+        return MissionResult(operations=operations(runtime), tool_executions=self.workspace.budgets.get(mission_id,{}).get("executions",0),
             numerical_results=numbers,verification_verdict=(runtime.verification or {}).get("verdict"),
             review_verdict=(runtime.critic or {}).get("verdict"),
             mission_id=mission_id, status=runtime.status, summary=MissionSummary(created_at=runtime.definition.created_at,
