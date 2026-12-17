@@ -52,6 +52,17 @@ class ToolExecutor:
             if invocation.agent_role not in spec.roles: raise PermissionError("Tool unauthorized for agent role.")
             arguments=spec.input_model.model_validate(invocation.arguments).model_dump()
             sources=[arguments[key] for key in ("file_id", "artifact_id") if key in arguments]
+            chart_rows = None
+            if invocation.tool_id == "generate_comparison_chart" and arguments.get("result_id"):
+                group = self.results.get(arguments["result_id"])
+                expected = dict(file_id=arguments["file_id"], group_by=[arguments["x"]],
+                                column=arguments["y"], operation=arguments["aggregate"])
+                if (not group or group.metadata.mission_id != invocation.mission_id
+                        or group.metadata.tool_id != "group_data" or group.metadata.status != "succeeded"
+                        or group.metadata.validated_arguments != expected):
+                    raise WorkspaceError("Invalid chart evidence.")
+                sources.append(group.result_id)
+                chart_rows = group.data["rows"]
             if invocation.tool_id == "generate_pdf_report":
                 if arguments.get("chart_id"):
                     sources.append(arguments["chart_id"])
@@ -78,7 +89,8 @@ class ToolExecutor:
             if notify:
                 notify("tool_authorized")
                 notify("tool_started")
-            data,artifacts=spec.handler(self.workspace,invocation.mission_id,arguments)
+            handler_args = arguments if chart_rows is None else {**arguments, "_verified_rows": chart_rows}
+            data,artifacts=spec.handler(self.workspace,invocation.mission_id,handler_args)
             try: data=spec.output_model.model_validate(data).model_dump(mode="json")
             except ValidationError as exc: raise OutputValidationFailure() from exc
             if len(json.dumps(data,default=str).encode())>self.workspace.settings.max_tool_result_bytes: raise ResourceError("tool_result_limit_exceeded")

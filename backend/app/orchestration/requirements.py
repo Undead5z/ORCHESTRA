@@ -158,10 +158,10 @@ def covers(runtime, task, executor, refs, artifact_refs=(), outcome=None):
     return True
 
 
-def grouped_analysis(runtime):
+def grouped_analysis(runtime, *, require_delivery=True):
     """Resolve only a single unfiltered total and its single-key breakdown."""
     request = runtime.definition.input
-    if not (request.pdf_report or request.comparison_chart) or len(runtime.inputs) != 1:
+    if (require_delivery and not (request.pdf_report or request.comparison_chart)) or len(runtime.inputs) != 1:
         return None
     file_id, info = next(iter(runtime.inputs.items()))
     text = request.objective.lower()
@@ -190,14 +190,9 @@ def grouped_findings(records):
     stats = records["calculate_statistics"].data
     rows = records["group_data"].data["rows"]
     column = stats["column"]
-    key, = records["group_data"].metadata.validated_arguments["group_by"]
     if not rows or not stats["count"] or not isclose(
         fsum(row[column] for row in rows), stats["sum"], rel_tol=1e-12, abs_tol=1e-9
     ):
         return None
-    ranked = sorted(rows, key=lambda row: row[column], reverse=True)
-    leaders = ", ".join(str(r[key]) for r in ranked if r[column] == ranked[0][column])
-    values = "; ".join(f"{r[key]}: {r[column]:,}" for r in ranked)
-    return [f"Total {column}: {stats['sum']:,}",
-            f"{column.capitalize()} by {key}: {values}",
-            f"Highest {column}: {leaders} ({ranked[0][column]:,})"]
+    from app.orchestration.numeric import candidate, render
+    return render(candidate(records))

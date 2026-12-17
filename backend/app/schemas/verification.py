@@ -41,6 +41,7 @@ class ResearchSummary(BaseModel):
 
 
 class GovernanceInput(BaseModel):
+    checked_analysis: dict | None = None
     validated_research: list[ResearchSummary] = Field(default_factory=list)
 
 
@@ -156,3 +157,62 @@ class ReportingOutput(BaseModel):
     artifact_references: list[str] = Field(default_factory=list)
     proposed_output_formats: list[str] = Field(default_factory=list)
     completion_status: str = Field(min_length=1)
+
+
+class Assessment(BaseModel):
+    """The subject identifies which authority owns the check."""
+    subject: str
+    observation: str = Field(min_length=1)
+
+
+class AnalysisReview(BaseModel):
+    summary: str = Field(min_length=1)
+    observations: list[Assessment]
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        schema = super().model_json_schema(**kwargs)
+        schema["$defs"]["Assessment"]["properties"]["subject"]["enum"] = [
+            "statistics", "groups", "ranking", "references", "delivery",
+            "presentation", "unsupported_claim", "unverified_requirement", "other",
+        ]
+        return schema
+
+
+class AnalysisCriticOutput(CriticOutput):
+    observations: list[Assessment] | None = None
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        return AnalysisReview.model_json_schema(**kwargs)
+
+    @model_validator(mode="before")
+    @classmethod
+    def from_review(cls, value):
+        if "observations" not in value:
+            return value
+        review = AnalysisReview.model_validate(value)
+        return dict(review_summary=review.summary, observations=review.observations,
+                    verdict="revision_required" if review.observations else "approved",
+                    issues=[dict(issue_id=f"review_{i}", category=item.subject, severity="medium",
+                                 description=item.observation, required_correction="Check referenced requirement")
+                            for i, item in enumerate(review.observations)])
+
+
+class AnalysisVerificationOutput(VerificationOutput):
+    observations: list[Assessment] | None = None
+
+    @classmethod
+    def model_json_schema(cls, **kwargs):
+        return AnalysisReview.model_json_schema(**kwargs)
+
+    @model_validator(mode="before")
+    @classmethod
+    def from_review(cls, value):
+        if "observations" not in value:
+            return value
+        review = AnalysisReview.model_validate(value)
+        return dict(verification_summary=review.summary, observations=review.observations,
+                    verdict="inconclusive" if review.observations else "passed",
+                    unverified_claims=[item.observation for item in review.observations],
+                    recommended_next_action="Apply the independent checks")

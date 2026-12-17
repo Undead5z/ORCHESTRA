@@ -56,6 +56,7 @@ class CalculateArgs(StrictModel):
         return self
 class GenerateChartArgs(FileArgs): chart_type: Literal["bar","line","scatter","histogram","pie"]="bar"; x: str=Field(min_length=1,max_length=128); y: str=Field(min_length=1,max_length=128); title: str=Field(default="Chart",max_length=160)
 class GenerateComparisonChartArgs(GenerateChartArgs):
+    result_id: str | None = Field(default=None, pattern=r"^result_[0-9a-f]{32}$")
     aggregate: Literal['sum','mean','max','min','count'] | None = None
 class GeneratePdfReportArgs(StrictModel):
     chart_id: str | None = Field(default=None, pattern=r"^artifact_[0-9a-f]{32}$")

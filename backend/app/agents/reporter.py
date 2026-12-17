@@ -24,6 +24,13 @@ class ReportingAgent(BaseAgent[ReportingInput, ReportingOutput]):
     max_tokens_setting_name = "reporting_max_output_tokens"
 
     def validate_output(self, output: ReportingOutput, payload: ReportingInput) -> None:
+        if payload.checked_analysis:
+            # Numerical publication takes its title, references and findings
+            # exclusively from the application. No model links are published.
+            output.artifact_references = []
+            output.evidence_references = []
+            output.sections = []
+            return
         sources = set(payload.source_references)
         artifacts = set(payload.artifact_references)
         referenced = set(output.evidence_references)

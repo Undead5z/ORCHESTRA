@@ -510,10 +510,21 @@ function Findings({ r }: { r: Result }) {
     <>
       <section className="panel">
         <h3>{report?.report_title || "Mission summary"}</h3>
-        <div className="row">
-          Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
-          <Badge s={r.verification_verdict || "Unavailable"} />
-        </div>
+        {report?.application_checks && (
+          <>
+            <h4>Application checks passed</h4>
+            <p>{report.application_checks.join(" | ")}</p>
+          </>
+        )}
+        <h4>AI review</h4>
+        {report?.numbers_checked && r.status === "completed" ? (
+          <p>No unresolved review issues.</p>
+        ) : (
+          <div className="row">
+            Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
+            <Badge s={r.verification_verdict || "Unavailable"} />
+          </div>
+        )}
         {unresolved.length > 0 && (
           <>
             <h4>Unresolved issues</h4>
@@ -537,18 +548,22 @@ function Findings({ r }: { r: Result }) {
         )}
         {warnings.length > 0 && (
           <>
-            <h4>Model review notes</h4>
+            <h4>Advisory model observations</h4>
             {warnings.map((n) => (
               <p key={n}>{n}</p>
             ))}
           </>
         )}
       </section>
-      <h3>Tool evidence & citations</h3>
+      <h3>
+        {report?.numbers_checked
+          ? "Verified findings"
+          : "Tool evidence & citations"}
+      </h3>
       {report?.numbers_checked && (
         <p>
-          Totals, grouped values and ranking independently checked against the
-          input file.
+          {report.executive_summary} |{" "}
+          {report.key_findings.join(" | ")}
         </p>
       )}
       {report?.validated_research
@@ -571,9 +586,9 @@ function Findings({ r }: { r: Result }) {
         ))}
       </div>
       {report && (
-        <details open={r.status === "completed"}>
+        <details open={!report.numbers_checked && r.status === "completed"}>
           <summary>
-            {r.status === "completed"
+            {report.numbers_checked || r.status === "completed"
               ? "Report summary"
               : "Unverified report text · May conflict with tool evidence"}
           </summary>

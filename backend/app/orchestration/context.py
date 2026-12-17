@@ -78,7 +78,7 @@ class MissionContextBuilder:
                 # Discovery samples are not aggregate evidence. Only expose the
                 # requested dimensions and source size to downstream reviewers.
                 from app.orchestration.requirements import grouped_analysis
-                group = grouped_analysis(runtime)["group_data"]
+                group = grouped_analysis(runtime, require_delivery=False)["group_data"]
                 summary = str(dict(rows=result["data"]["rows"], measure=group["column"],
                                    grouping=group["group_by"], operation=group["operation"]))
             if success and meta["tool_id"]=="group_data" and result["data"]["rows"]:

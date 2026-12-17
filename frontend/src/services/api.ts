@@ -55,6 +55,7 @@ type Report = {
   unresolved?: string[];
   review_warnings?: string[];
   numbers_checked?: boolean;
+  application_checks?: string[];
   report_title: string;
   executive_summary: string;
   key_findings: string[];

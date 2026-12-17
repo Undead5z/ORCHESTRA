@@ -97,7 +97,9 @@ def chart(ws,mission,args):
     frame,_=_csv(ws,mission,args); x=args["x"]; y=args["y"]; kind=args.get("chart_type","bar")
     if len(frame)>ws.settings.max_chart_data_points: raise ValueError("chart_data_limit_exceeded")
     if x not in frame or y not in frame or kind not in {"bar","line","scatter","histogram","pie"}:raise ValueError("Invalid chart arguments.")
-    if args.get("aggregate"):
+    if "_verified_rows" in args:
+        frame=pd.DataFrame(args["_verified_rows"])
+    elif args.get("aggregate"):
         frame=frame.groupby(x,as_index=False,dropna=False)[y].agg(args["aggregate"])
     fig,ax=plt.subplots(figsize=(8,5));
     if kind=="bar":ax.bar(frame[x].astype(str),frame[y])

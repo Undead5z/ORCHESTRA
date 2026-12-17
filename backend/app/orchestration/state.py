@@ -17,6 +17,7 @@ class MissionRuntime:
         self.outputs: dict[str, dict[str, Any]] = {}
         self.research_findings: list[str] = []
         self.proposed_tool_calls: list[dict[str, Any]] = []
+        self.checked_analysis = None
         self.critic: dict[str, Any] | None = None
         self.verification: dict[str, Any] | None = None
         self.report: dict[str, Any] | None = None

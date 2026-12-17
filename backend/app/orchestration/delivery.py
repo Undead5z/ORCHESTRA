@@ -41,7 +41,7 @@ def deliver(runtime, executor, *, partial=False):
         a = group["metadata"]["validated_arguments"]
         x,y = a["group_by"][0],a["column"]
         chart = publish(AgentRole.EXECUTOR,"generate_comparison_chart",file_id=a["file_id"],
-                        x=x,y=y,aggregate=a["operation"],chart_type="bar",title=f"{y} by {x}")
+                        x=x,y=y,aggregate=a["operation"],result_id=group["result_id"],chart_type="bar",title=f"{y} by {x}")
     if request.pdf_report:
         sections=[]
         def add(title,items):
@@ -64,7 +64,7 @@ def deliver(runtime, executor, *, partial=False):
                 add("Dataset",[f"{data['rows']} rows. Columns: "+", ".join(data["columns"])])
             if tool=="calculate_statistics":
                 add(data["column"],[f"Sum {data['sum']:,.2f}   |   Mean {data['mean']:,.2f}   |   Count {data['count']}"])
-            if tool=="group_data" and data["operation"]=="sum" and data["rows"]:
+            if tool=="group_data" and data["operation"]=="sum" and data["rows"] and not report.get("numbers_checked"):
                 column=r["metadata"]["validated_arguments"]["column"]
                 highest=max(data["rows"],key=lambda row:row[column])
                 add("Highest grouped total",["   /   ".join(f"{k}: {v}" for k,v in highest.items())])
@@ -73,6 +73,8 @@ def deliver(runtime, executor, *, partial=False):
         add("Sources",[f"{v['filename']}  {k}" for k,v in runtime.inputs.items()]
             + [s.source_id for s in request.source_excerpts])
         if report.get("numbers_checked"):
+            if partial:
+                add("Verified numerical findings", report["key_findings"])
             add("Calculation references", [f"{r['metadata']['tool_id']}: {r['result_id']}" for r in records])
         if not partial:
             add("Conclusion",report.get("verified_conclusions") or [s["content"] for s in report.get("sections",[])])

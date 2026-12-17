@@ -71,3 +71,13 @@ The first five local browser checks on intermediate builds remained partial. Eac
 The sixth genuine browser run remained partially completed. Its initial grouping proposal was rejected for invalid arguments and the corrected grouping was accepted. Both authorized files were downloaded and their hashes matched. The PDF included the chart, all three product amounts, the 272,500 total and the Laptop ranking. These six normal local runs used 37 calls in total, separate from the unchanged 79 historical slots.
 
 After the final reconciliation adjustment, a controlled integration run with the same sales CSV, recorded objections and deterministic provider responses completed and produced both files. This was not a new live success. Unknown or mixed review objections can still result in partial completion. The final regression had 236 passes and one Windows symlink skip. All 18 standalone tools, pip check, frontend lint and production build passed.
+
+## Source-verified CSV analysis, 18 December 2026
+
+Mission `mission_2b8b614fc5f04657a1f3df5139b04b7b` had matching product amounts in the CSV, dispatcher output and candidate. The candidate ranked products by amount while the tool listed them alphabetically. The review disputed those same amounts. No mandatory application check was marked unresolved.
+
+A fresh Chrome run of the same objective with sales_demo.csv and both options enabled completed as `mission_e2842820e3214e26b566b7c71046c856`. Ollama qwen2.5:7b used six local generations, 12,768 tokens and zero corrections. The historical ledger remained at 79 slots. Both reviewers returned observations, producing raw revision_required and inconclusive labels. The independent checks confirmed the figures and there were no unresolved qualitative issues.
+
+The total was 272,500. Laptop led with 250,000, followed by Keyboard at 13,500 and Mouse at 9,000. Both browser downloads matched their registered SHA-256 hashes. The two-page PDF contained the grouped figures, source and calculation references, and the comparison chart.
+
+Regression checks passed with 254 tests and one skip, 18 of 18 standalone tools, pip check, frontend lint and the production build.

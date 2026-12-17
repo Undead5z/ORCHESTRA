@@ -1,10 +1,7 @@
 """Reconcile review claims with task-scoped evidence and publication checks."""
 import re
-from collections import defaultdict
-from math import fsum, isclose
-from statistics import median, pstdev
 
-from app.orchestration.requirements import grouped_analysis, grouped_findings, required_tools
+from app.orchestration.requirements import grouped_analysis, required_tools
 
 
 def operations(runtime):
@@ -49,58 +46,15 @@ def review_objective(runtime):
     return text
 
 
-def verify_numbers(runtime, executor):
-    """Cross-check task evidence against the integrity-checked source, without another model call."""
-    import pandas as pd
-
-    spec = grouped_analysis(runtime)
-    if not spec or len(runtime.tasks) != 1:
-        return False
-    task, = runtime.tasks.values()
-    if not (task.output or {}).get("numeric_findings"):
-        return False
-    records = {r.metadata.tool_id: r for r in
-               (executor.results[ref] for ref in task.evidence_references)}
-    mid = runtime.definition.mission_id
-    for tool, args in spec.items():
-        meta = records[tool].metadata
-        if (meta.mission_id != mid or meta.task_id != task.task_id or meta.status != "succeeded"
-                or any(meta.validated_arguments.get(k) != v for k, v in args.items())):
-            raise ValueError("Evidence binding mismatch")
-    group = spec["group_data"]
-    column, key = group["column"], group["group_by"][0]
-    frame = pd.read_csv(executor.workspace.resolve(mid, group["file_id"]))
-    buckets = defaultdict(list)
-    for label, value in zip(frame[key], frame[column]):
-        buckets[label].append(0 if pd.isna(value) else value)
-    rows = records["group_data"].data["rows"]
-    stats = records["calculate_statistics"].data
-    values = frame[column].dropna().tolist()
-    if not values:
-        raise ValueError("Empty measure")
-    expected = dict(count=len(values), mean=fsum(values)/len(values), min=min(values),
-                    max=max(values), median=median(values), std=pstdev(values))
-    if any(not isclose(stats[k], v, rel_tol=1e-10, abs_tol=1e-9) for k,v in expected.items()):
-        raise ValueError("Independent statistics mismatch")
-    if (len(rows) != len(buckets) or {row[key] for row in rows} != set(buckets)
-            or not all(isclose(row[column], fsum(buckets[row[key]]), rel_tol=1e-12, abs_tol=1e-9) for row in rows)
-            or not isclose(stats["sum"], fsum(frame[column].dropna()), rel_tol=1e-12, abs_tol=1e-9)
-            or stats["count"] != frame[column].count()
-            or grouped_findings(records) != task.output["numeric_findings"]):
-        raise ValueError("Independent aggregation mismatch")
-    findings = task.output["numeric_findings"]
-    if runtime.report["executive_summary"] != findings[0] or runtime.report["key_findings"] != findings[1:]:
-        raise ValueError("Report differs from checked values")
-    return True
-
-
+# Compatibility for older unscoped responses. Structured numerical assessments
+# never use this fallback or inspect the wording of a model objection.
 def numerical_objection(text, runtime):
     """Recognize objections confined to checked aggregates.
 
     Never infer that an unknown group or a different claim is covered.
     This is called only after source, record, ranking and report equality.
     """
-    spec = grouped_analysis(runtime)["group_data"]
+    spec = grouped_analysis(runtime, require_delivery=False)["group_data"]
     metric, dimension = spec["column"], spec["group_by"][0]
     task, = runtime.tasks.values()
     rows = next(r["data"]["rows"] for r in runtime.tool_results
@@ -142,7 +96,7 @@ def numerical_objection(text, runtime):
 def optional_dimension(text, runtime):
     """An additional grouping is optional only if absent from the user's requirements."""
     request = runtime.definition.input
-    group = grouped_analysis(runtime)["group_data"]
+    group = grouped_analysis(runtime, require_delivery=False)["group_data"]
     task, = runtime.tasks.values()
     columns = next(r["data"]["columns"] for r in runtime.tool_results
                    if r["metadata"]["tool_id"] == "inspect_csv" and r["result_id"] in task.evidence_references)
@@ -186,7 +140,7 @@ def reconcile(runtime, numerical):
             warnings.add("The model counted a rejected attempt as an outstanding error.")
             return True
         if numerical:
-            spec = grouped_analysis(runtime)["group_data"]
+            spec = grouped_analysis(runtime, require_delivery=False)["group_data"]
             metric, key = map(re.escape, (spec["column"], spec["group_by"][0]))
             dimension = optional_dimension(text, runtime)
             if dimension:
