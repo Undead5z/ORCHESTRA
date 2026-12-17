@@ -19,6 +19,29 @@ import {
   type Result,
 } from "@/services/api";
 import { Badge, Notice, Roster } from "./App";
+function explanation(text: string) {
+  const messages: Record<string, string> = {
+    task_tool_budget_exhausted:
+      "The task reached its tool limit before analysis finished. Try a narrower objective with one file.",
+    mission_tool_budget_exhausted:
+      "The mission reached its tool limit. Split the analysis into smaller missions.",
+    tool_iteration_budget_exhausted:
+      "The agent ran out of steps before it could confirm the findings.",
+    tool_attempt_budget_exhausted:
+      "Too many tool attempts. Check the input format and column names.",
+    request_budget_exhausted:
+      "The model reached its request limit. Try a smaller task.",
+    token_budget_exhausted:
+      "The model reached its text limit. Try a smaller input.",
+    tool_execution_failed:
+      "A tool could not finish. Check the file and requested columns.",
+    mission_timeout: "The mission took too long. Try a smaller file.",
+  };
+  return (
+    messages[text] ??
+    (/^[a-z]+(_[a-z]+)+$/.test(text) ? text.replaceAll("_", " ") : text)
+  );
+}
 const size = (n: number) =>
   n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : Math.ceil(n / 1024) + " KB";
 const examples = {
@@ -338,7 +361,9 @@ export function Workspace({ id, results }: { id: string; results: boolean }) {
         </div>
       </section>
       {(error || r.failure) && (
-        <div className="warning">{error || r.failure?.message}</div>
+        <div className="warning">
+          {error || explanation(r.failure?.message ?? "")}
+        </div>
       )}
       {r.status === "partially_completed" && (
         <div className="warning">
@@ -397,7 +422,9 @@ function TaskCard({ task: t }: { task: Result["tasks"][number] }) {
       <small>Depends on {d.dependencies.join(", ") || "no prior tasks"}</small>
       <p>{d.expected_output}</p>
       {d.required_capabilities.join(" · ")}
-      {t.failure && <div className="warning">{t.failure.message}</div>}
+      {t.failure && (
+        <div className="warning">{explanation(t.failure.message)}</div>
+      )}
       {t.output?.interpretation && <p>{t.output.interpretation}</p>}
       <code>{t.evidence_references.join(", ")}</code>
     </article>
@@ -433,7 +460,7 @@ function Timeline({ events }: { events: Result["events"] }) {
               <article key={e.sequence}>
                 <small>{new Date(e.timestamp).toLocaleTimeString()}</small>
                 <strong>{title}</strong>
-                <p>{e.summary}</p>
+                <p>{explanation(e.metadata.code || e.summary)}</p>
               </article>
             )
           );
@@ -460,7 +487,7 @@ function Findings({ r }: { r: Result }) {
         </div>
         {Array.from(notes).map((n) => (
           <div className="warning" key={n}>
-            {n}
+            {explanation(n)}
           </div>
         ))}
       </section>

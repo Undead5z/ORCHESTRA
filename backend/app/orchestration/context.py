@@ -12,6 +12,10 @@ class MissionContextBuilder:
                    for role in self.worker_roles(runtime)} if self.tool_registry else {}
         formats = {item["media_type"] for item in runtime.inputs.values()}
         objective = runtime.definition.input.objective.lower()
+        from app.orchestration.requirements import grouped_analysis
+        analysis = grouped_analysis(runtime)
+        if analysis and "executor" in mapping:
+            mapping = {"executor": [name for name in mapping["executor"] if name in analysis]}
         if formats == {".pdf"}:
             # File readers and dataset processors require compatible source formats.
             readers = {"read_pdf", "inspect_file", "list_input_files"}
@@ -25,7 +29,7 @@ class MissionContextBuilder:
         for tool in sorted({name for tools in mapping.values() for name in tools}):
             capabilities.extend([tool, "tool:"+tool])
         source_ids.extend(runtime.input_file_ids)
-        return ManagerInput(task_limit=1 if runtime.definition.input.pdf_report and len(runtime.inputs)==1 else runtime.definition.configuration.budget.max_tasks, files=list(runtime.inputs.values()), worker_tools=mapping, user_objective=runtime.definition.input.objective, available_input_files=source_ids, available_agent_roles=self.worker_roles(runtime), available_capabilities=capabilities, constraints=runtime.definition.input.constraints + ["CSV, PDF, TXT and Markdown only. No shell, arbitrary files, browsing or OCR. Use exact worker_tools IDs as required_capabilities. For files prefer one comprehensive task per input (executor for datasets, researcher for documents). Include every needed operation, with column and group_by when known. No governance tasks."], requested_output_formats=runtime.definition.input.requested_deliverables)
+        return ManagerInput(task_limit=1 if runtime.definition.input.pdf_report and len(runtime.inputs)==1 else runtime.definition.configuration.budget.max_tasks, files=list(runtime.inputs.values()), worker_tools=mapping, user_objective=runtime.definition.input.objective, available_input_files=source_ids, available_agent_roles=self.worker_roles(runtime), available_capabilities=capabilities, constraints=runtime.definition.input.constraints + (["Plan the grouped analysis only. The application delivers requested charts and reports after review."] if analysis else []) + ["CSV, PDF, TXT and Markdown only. No shell, arbitrary files, browsing or OCR. Use exact worker_tools IDs as required_capabilities. For files prefer one comprehensive task per input (executor for datasets, researcher for documents). Include every needed operation, with column and group_by when known. No governance tasks."], requested_output_formats=runtime.definition.input.requested_deliverables)
 
     def worker_roles(self, runtime):
         from app.schemas.agents import AgentRole

@@ -40,3 +40,13 @@ Saved model responses with real PDF upload, extraction and report generation ver
 - Frontend lint and production build passed. Chrome checked navigation, mobile drawer, theme switching, loading, upload, polling, task events, results, previews and downloads. Earlier controlled checks covered widths from 390 to 1440 pixels.
 - Application and model health passed. The Windows launcher detected existing services and its launch commands started both servers on alternate test ports.
 - One active mission at a time. History and download authorization expire on restart. Model review can disagree with evidence. Preserve the status and use the underlying sources during presentation.
+
+## Reliability recheck after submission
+
+The running API for `mission_201781fa6f9b4fd3bd9421e1f0321f40` showed correct statistics and grouped sums before a chart, an unrequested export, file inspection and repeated statistics and grouping consumed the eight task executions. The next chart proposal hit the limit. The task never accepted evidence and no authorized report was delivered.
+
+One fresh browser mission, `mission_d889ed326c9a42508f83f15aa6553b16`, used the normal localhost application and qwen2.5:7b with both output flags. Its objective was “Analyze the supplied sales dataset, calculate total revenue and revenue by product, identify the highest-revenue product, and generate a comparison chart and PDF report.”
+
+The Executor completed one of one tasks with three calls (inspection, statistics and grouped sum). Delivery and validation used four separate calls. Independent CSV totals matched the task and PDF. Laptop led at 250,000, followed by Keyboard at 13,500 and Mouse at 9,000, for 272,500 overall. Both browser downloads matched the artifact SHA-256 values. The review flagged a missing chart before publication. The downloaded two-page PDF contains the chart on page two. Status remained partially_completed with revision requested and verification inconclusive.
+
+This run used seven local generation requests, zero corrections and 12,530 tokens outside the historical ledger, which stayed at 79. A poll during delivery exposed partial status before files were ready. After the run, publication ordering was corrected and tested deterministically for both approved and partial outcomes. No second live generation run was made.

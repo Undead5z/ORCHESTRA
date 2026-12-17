@@ -9,7 +9,7 @@ def tool_context(tools):
             required=t.arguments_schema.get("required",[])) for t in tools}
 
 
-def decision_contract(tools, files, observations, local, covered=False):
+def decision_contract(tools, files, observations, local, covered=False, pending=False):
     if not local or not tools or not files:
         return WorkerDecision
     ids = list(files) + [a for o in observations for a in o.artifact_references]
@@ -39,6 +39,8 @@ def decision_contract(tools, files, observations, local, covered=False):
                 schema["required"] = keys
                 schema["properties"] = {k:fields[k] for k in keys+["blocking_reason"]}
                 return schema
+            if pending:
+                schema["$defs"]["WorkerDecisionType"]["enum"] = ["request_tools", "blocked"]
             schema["properties"].pop("citations")
             schema["$defs"].pop("PageCitation")
             call = schema["$defs"]["ProposedToolCall"]

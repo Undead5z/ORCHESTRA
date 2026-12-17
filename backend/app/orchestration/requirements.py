@@ -25,6 +25,8 @@ def requirements(runtime, task):
             tools.add("group_data")
         if not tools:
             tools.add("inspect_csv")
+    if len(runtime.tasks) == 1 and grouped_analysis(runtime) and not task.operations:
+        text = runtime.definition.input.objective.lower()
     return tools, text
 
 
@@ -154,3 +156,48 @@ def covers(runtime, task, executor, refs, artifact_refs=(), outcome=None):
                 elif not any(r.data["content"].strip() for r in matches):
                     return False
     return True
+
+
+def grouped_analysis(runtime):
+    """Resolve only a single unfiltered total and its single-key breakdown."""
+    request = runtime.definition.input
+    if not (request.pdf_report or request.comparison_chart) or len(runtime.inputs) != 1:
+        return None
+    file_id, info = next(iter(runtime.inputs.items()))
+    text = request.objective.lower()
+    if info["media_type"] != ".csv" or re.search(
+        r"\b(filter\w*|subset|where|only|above|below|exclude|greater|less|threshold|"
+        r"export\w*|clean\w*|missing|median|average|mean|metadata|distinct|duplicates)\b", text
+    ):
+        return None
+    totals = set(re.findall(r"\b(?:total|sum of) (\w+)", text))
+    groups = set(re.findall(r"\b(\w+) (?:by|per) (\w+)", text))
+    if len(totals) != 1 or len(groups) != 1:
+        return None
+    column, key = groups.pop()
+    if column not in totals or column == key:
+        return None
+    return {
+        "inspect_csv": dict(file_id=file_id),
+        "calculate_statistics": dict(file_id=file_id, column=column),
+        "group_data": dict(file_id=file_id, column=column, group_by=[key], operation="sum"),
+    }
+
+
+def grouped_findings(records):
+    """Use only the dispatcher records that passed task coverage."""
+    from math import fsum, isclose
+    stats = records["calculate_statistics"].data
+    rows = records["group_data"].data["rows"]
+    column = stats["column"]
+    key, = records["group_data"].metadata.validated_arguments["group_by"]
+    if not rows or not stats["count"] or not isclose(
+        fsum(row[column] for row in rows), stats["sum"], rel_tol=1e-12, abs_tol=1e-9
+    ):
+        return None
+    ranked = sorted(rows, key=lambda row: row[column], reverse=True)
+    leaders = ", ".join(str(r[key]) for r in ranked if r[column] == ranked[0][column])
+    values = "; ".join(f"{r[key]}: {r[column]:,}" for r in ranked)
+    return [f"Total {column}: {stats['sum']:,}",
+            f"{column.capitalize()} by {key}: {values}",
+            f"Highest {column}: {leaders} ({ranked[0][column]:,})"]

@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import re
+import json
+from pydantic import ValidationError
 from typing import Any
 from app.core.llm import LLMClient, LLMError, request_meter
 from app.core.exceptions import AgentExecutionException
 from app.services.workspace_service import WorkspaceError
-from app.orchestration.requirements import accepts, covers, required_tools
+from app.orchestration.requirements import accepts, covers, required_tools, grouped_analysis, grouped_findings
 from app.schemas.events import MissionEventType as Event
 
 from app.agents.registry import AgentRegistry
@@ -128,6 +130,9 @@ class OrchestrationNodes:
             proposal = output.planned_tasks[0].model_copy(deep=True)
             objective = runtime.definition.input.objective.lower()
             fmt = next(iter(runtime.inputs.values()))["media_type"]
+            analysis = grouped_analysis(runtime)
+            if analysis and proposal.assigned_agent == AgentRole.EXECUTOR and not proposal.operations:
+                proposal.required_capabilities = list(analysis)
             redundant = set()
             if fmt == ".pdf" and "read_pdf" in required_tools(proposal):
                 redundant.add("read_text")
@@ -218,6 +223,12 @@ class OrchestrationNodes:
                         if ref in self.tool_executor.results]
         interpretation = None
         findings = []
+        analysis = grouped_analysis(runtime) if (
+            role == AgentRole.EXECUTOR and len(runtime.tasks) == 1 and not task.definition.operations
+        ) else None
+        collected = {}
+        numeric = None
+        seen = set()
 
         def emit(kind, **metadata):
             runtime.event(kind, kind.value, task_id=task.task_id, agent_role=role, metadata=metadata)
@@ -264,6 +275,12 @@ class OrchestrationNodes:
                     extra["available_tools"] = [t for t in tools if t.tool_id in needed]
                 if role == AgentRole.EXECUTOR and "group_data" in needed and needed <= {"group_data","calculate_statistics","inspect_csv"}:
                     payload.available_tools = [t for t in tools if t.tool_id in needed | {"inspect_csv","calculate_statistics"}]
+            if analysis:
+                missing = {k: v for k, v in analysis.items() if k not in collected}
+                payload.constraints.append(f"Request only outstanding operations: {missing}. "
+                                           "The application handles delivery and ranking.")
+                payload.available_tools = [t for t in tools if t.tool_id in analysis]
+                payload.outstanding_tools = list(missing)
             metrics.agent_calls += 1
             emit(Event.AGENT_STARTED)
             emit(Event.WORKER_REQUESTED)
@@ -292,7 +309,7 @@ class OrchestrationNodes:
                 runtime.fail("token_budget_exhausted", "Token limit exceeded.", task.task_id)
                 break
             if decision.decision == "complete_task":
-                if accepts(runtime, task, decision, self.tool_executor):
+                if not analysis and accepts(runtime, task, decision, self.tool_executor):
                     transition_task(task, RuntimeTaskStatus.COMPLETED)
                     task.evidence_references = decision.evidence_references
                     interpretation = decision.outcome
@@ -324,6 +341,21 @@ class OrchestrationNodes:
                 ids = dict(tool_id=call.tool_id, invocation_id=invocation.invocation_id)
                 runtime.proposed_tool_calls.append(call.model_dump(mode="json"))
                 emit(Event.TOOL_PROPOSED, **ids)
+                spec = self.tool_executor.registry.get(call.tool_id)
+                try:
+                    args = spec.input_model.model_validate(call.arguments).model_dump()
+                except ValidationError:
+                    args = None
+                signature = (call.tool_id, json.dumps(args, sort_keys=True))
+                if signature in seen:
+                    emit(Event.TOOL_REJECTED, code="duplicate_success", **ids)
+                    continue
+                if analysis and args is not None and (
+                    call.tool_id in collected or call.tool_id not in analysis or
+                    any(args.get(k) != v for k, v in analysis[call.tool_id].items())
+                ):
+                    emit(Event.TOOL_REJECTED, code="outside_analysis", **ids)
+                    continue
                 result = self.tool_executor.execute(invocation, notify=lambda kind: emit(Event(kind), **ids))
                 runtime.tool_results.append(result.model_dump(mode="json"))
                 ids["result_id"] = result.result_id
@@ -332,6 +364,12 @@ class OrchestrationNodes:
                     emit(Event.ARTIFACT_GENERATED, artifact_id=artifact.artifact_id, **ids)
                 observations.append(self.tool_executor.observation(result))
                 emit(Event.OBSERVATION_CREATED, **ids)
+                if result.metadata.status == ToolExecutionStatus.SUCCEEDED:
+                    seen.add(signature)
+                    if analysis:
+                        collected[call.tool_id] = result
+                        if collected.keys() == analysis.keys():
+                            break
                 if result.error:
                     code = result.error.code
                     if "budget" in code:
@@ -342,6 +380,19 @@ class OrchestrationNodes:
                     break
             if not active() or stop:
                 break
+            if analysis and collected.keys() == analysis.keys():
+                refs = [r.result_id for r in collected.values()]
+                if covers(runtime, task, self.tool_executor, set(refs)):
+                    numeric = grouped_findings(collected)
+                if not numeric:
+                    emit(Event.COMPLETION_REJECTED)
+                    runtime.limitations.append("The grouped values could not be reconciled with the total.")
+                    break
+                task.evidence_references = refs
+                interpretation = " ".join(numeric)
+                transition_task(task, RuntimeTaskStatus.COMPLETED)
+                emit(Event.COMPLETION_ACCEPTED, results=refs)
+                break
             emit(Event.WORKER_CONTINUED)
         if task.status == RuntimeTaskStatus.RUNNING:
             task.status = (RuntimeTaskStatus.CANCELLED if runtime.cancellation.requested else
@@ -349,6 +400,8 @@ class OrchestrationNodes:
         task.completed_at = datetime.now(timezone.utc)
         task.duration_seconds = (task.completed_at-task.started_at).total_seconds()
         task.output = {"interpretation":interpretation, "results":task.evidence_references, "status":task.status.value}
+        if numeric:
+            task.output["numeric_findings"] = numeric
         if findings:
             task.output["structured_summary"] = {"findings": findings}
         runtime.outputs[task.task_id] = task.output
@@ -364,6 +417,8 @@ class OrchestrationNodes:
         candidate = {"tasks": runtime.outputs, "limitations": runtime.limitations}
         summaries = self.context.validated_research(runtime)
         candidate_text = str(candidate)
+        if any(output.get("numeric_findings") for output in runtime.outputs.values()):
+            candidate_text += " Requested files are generated and validated by the application after review."
         if summaries and len(summaries) == len(runtime.tasks):
             # Typed findings already travel in validated_research. Review the
             # rendered deliverable without embedding a Python repr inside JSON.
@@ -389,6 +444,8 @@ class OrchestrationNodes:
             runtime.limitations.append("Supplied evidence contains unresolved contradictory revenue values.")
         supplied_evidence = runtime.definition.input.evidence + [EvidenceReference(source_id=item.source_id, excerpt=item.content) for item in runtime.definition.input.source_excerpts]
         candidate_deliverables = [task.definition.expected_output for task in runtime.tasks.values() if task.status == RuntimeTaskStatus.COMPLETED]
+        candidate_deliverables.extend(t.output["interpretation"] for t in runtime.tasks.values()
+                                      if (t.output or {}).get("numeric_findings"))
         candidate_deliverables.extend(s.rendered_summary for s in self.context.validated_research(runtime))
         research_summaries = [str(output.get("research_summary", "")) for output in runtime.outputs.values() if output.get("research_summary")]
         result=self._invoke(runtime, AgentRole.VERIFIER, VerificationInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, success_criteria=runtime.definition.input.success_criteria.required_deliverables, candidate_findings=runtime.research_findings + research_summaries, candidate_deliverables=candidate_deliverables, evidence=supplied_evidence, tool_results=self.context.results(runtime), deterministic_checks=checks, critic_feedback=runtime.critic))
@@ -406,6 +463,11 @@ class OrchestrationNodes:
         result=self._invoke(runtime, AgentRole.REPORTER, ReportingInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, research_findings=runtime.research_findings, execution_results=self.context.results(runtime), critic_feedback=runtime.critic, verification_results=verification, artifact_references=[a["artifact_id"] for r in runtime.tool_results for a in r["artifacts"]], source_references=runtime.input_file_ids+[r.output_reference for r in self.context.results(runtime) if r.trusted and r.output_reference]+[item.source_id for item in runtime.definition.input.source_excerpts]+[item.source_id for item in runtime.definition.input.evidence], constraints=runtime.definition.input.constraints))
         if result and result.output:
             runtime.report = result.output.model_dump(mode="json")
+            for task in runtime.tasks.values():
+                numeric = (task.output or {}).get("numeric_findings")
+                if numeric:
+                    runtime.report.update(report_title="Grouped analysis", executive_summary=numeric[0],
+                                          key_findings=numeric[1:], verified_conclusions=[], sections=[])
             summaries = self.context.validated_research(runtime)
             if summaries:
                 runtime.report["validated_research"] = [s.model_dump(mode="json") for s in summaries]
@@ -437,12 +499,17 @@ class OrchestrationNodes:
                           mandatory_check_unresolved=mandatory_not_passed, critical_issue=critical_review_issue,
                           revision_required=revision, report_incomplete=incomplete,
                           unsupported=(runtime.plan or {}).get("unsupported_requirements", []))
-        if RuntimeTaskStatus.AWAITING_TOOL in statuses: runtime.status=MissionStatus.AWAITING_TOOLS
-        elif revision or incomplete or statuses != {RuntimeTaskStatus.COMPLETED} or (runtime.plan or {}).get("unsupported_requirements") or RuntimeTaskStatus.FAILED in statuses or RuntimeTaskStatus.BLOCKED in statuses or mandatory_not_passed or critical_review_issue or verdict != VerificationVerdict.PASSED.value: runtime.status=MissionStatus.PARTIALLY_COMPLETED
+        # Pollers stop at a terminal status. Keep reporting until delivery has
+        # published and verified every requested file, even for partial reviews.
+        complete_tasks = statuses == {RuntimeTaskStatus.COMPLETED}
+        partial = bool(revision or incomplete or not complete_tasks or conditions["unsupported"]
+                       or mandatory_not_passed or critical_review_issue
+                       or verdict != VerificationVerdict.PASSED.value)
         request = runtime.definition.input
-        partial = runtime.status == MissionStatus.PARTIALLY_COMPLETED
-        if runtime.status == MissionStatus.REPORTING or (partial and statuses == {RuntimeTaskStatus.COMPLETED}
-                and (report.get("validated_research") or any(r["metadata"]["tool_id"]=="group_data" for r in runtime.tool_results))):
+        has_evidence = report.get("validated_research") or any(
+            r["metadata"]["tool_id"] == "group_data" and r["metadata"]["status"] == "succeeded"
+            for r in runtime.tool_results)
+        if complete_tasks and (not partial or has_evidence):
             if request.pdf_report or request.comparison_chart:
                 from app.orchestration.delivery import deliver
                 try:
@@ -456,8 +523,12 @@ class OrchestrationNodes:
             if runtime.cancellation.requested:
                 self._cancel(runtime)
                 return self._state(runtime)
-            if not partial:
-                runtime.status=MissionStatus.COMPLETED
+        if RuntimeTaskStatus.AWAITING_TOOL in statuses:
+            runtime.status = MissionStatus.AWAITING_TOOLS
+        elif partial:
+            runtime.status = MissionStatus.PARTIALLY_COMPLETED
+        else:
+            runtime.status = MissionStatus.COMPLETED
         event=MissionEventType.MISSION_COMPLETED if runtime.status==MissionStatus.COMPLETED else MissionEventType.MISSION_FINALIZED
         runtime.event(event, f"Mission finalized as {runtime.status.value}.", metadata=conditions)
         return self._state(runtime)

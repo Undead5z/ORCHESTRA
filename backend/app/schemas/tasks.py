@@ -128,6 +128,7 @@ class ExecutionProposalStatus(str, Enum):
 
 
 class ExecutionInput(BaseModel):
+    outstanding_tools: list[str] = Field(default_factory=list)
     operations_covered: bool = False
     assigned_task: TaskDefinition
     mission_objective: str = Field(min_length=1)

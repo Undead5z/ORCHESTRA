@@ -27,7 +27,9 @@ class ExecutionAgent(BaseAgent[ExecutionInput, ExecutionOutput]):
 
     def decide_with_metadata(self, payload: ExecutionInput, *, observations: list[TrustedToolObservation] | tuple = ()):
         config=self.configuration
-        context={"objective":payload.mission_objective,"constraints":payload.constraints,"task":payload.assigned_task.model_dump(mode="json"),"inputs":payload.input_references,"tools":tool_context(payload.available_tools),"observations":[item.model_dump(mode="json") for item in observations],"constraint":"Use only listed tools and opaque references; never claim execution results."}
+        available = [t for t in payload.available_tools
+                     if not payload.outstanding_tools or t.tool_id in payload.outstanding_tools]
+        context={"objective":payload.mission_objective,"constraints":payload.constraints,"task":payload.assigned_task.model_dump(mode="json"),"inputs":payload.input_references,"tools":tool_context(available),"observations":[item.model_dump(mode="json") for item in observations],"constraint":"Use only listed tools and opaque references; never claim execution results."}
         local = self.settings.llm_provider == "ollama"
         if local:
             context["observations"] = [o.model_dump(mode="json",exclude_none=True,exclude_defaults=True,
@@ -40,7 +42,7 @@ class ExecutionAgent(BaseAgent[ExecutionInput, ExecutionOutput]):
             context["instruction"] = ("All required operations have evidence. No more calls are available. "
                 "Provide complete_task with numeric totals, each group value and requested ranking in outcome and every required result_id, or blocked with a reason.")
             context["tools"] = {}
-        structured=self.llm.complete_structured(system_message=self.system_prompt+" Request tools until all operations are covered. Copy exact file_id into arguments. Then complete_task with outcome containing actual findings and evidence_references containing every relevant result_id. Never repeat successful requests.",user_message="Choose one worker decision only. "+(json.dumps(context) if local else str(context)),response_model=decision_contract(payload.available_tools,payload.input_references,observations,local,payload.operations_covered),model=config.model,max_output_tokens=config.max_output_tokens,correction_attempts=config.structured_output_retries)
+        structured=self.llm.complete_structured(system_message=self.system_prompt+" Request tools until all operations are covered. Copy exact file_id into arguments. Then complete_task with outcome containing actual findings and evidence_references containing every relevant result_id. Never repeat successful requests.",user_message="Choose one worker decision only. "+(json.dumps(context) if local else str(context)),response_model=decision_contract(available,payload.input_references,observations,local,payload.operations_covered, pending=bool(payload.outstanding_tools)),model=config.model,max_output_tokens=config.max_output_tokens,correction_attempts=config.structured_output_retries)
         self._validate_decision(structured.value,payload)
         return structured
 
