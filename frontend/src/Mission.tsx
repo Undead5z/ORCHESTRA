@@ -1,0 +1,633 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  CloudUpload,
+  FileText,
+  X,
+  ArrowRight,
+  Play,
+  Download,
+  Expand,
+  Square,
+} from "lucide-react";
+import {
+  api,
+  active,
+  errorText,
+  useLoad,
+  type Artifact,
+  type Result,
+} from "@/services/api";
+import { Badge, Notice, Roster } from "./App";
+const size = (n: number) =>
+  n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : Math.ceil(n / 1024) + " KB";
+const examples = {
+  csv: "Inspect the supplied sales dataset, calculate total revenue, determine revenue by product and identify the highest-revenue product using actual tool results.",
+  pdf: "Read the supplied PDF, identify the key findings and provide an accurate structured summary with source and page references.",
+};
+export function Create() {
+  const template = useSearchParams()[0].get("template"),
+    navigate = useNavigate(),
+    caps = useLoad(api.caps),
+    c = caps.data;
+  const [objective, edit] = useState(
+      template === "csv"
+        ? examples.csv
+        : template === "pdf"
+          ? examples.pdf
+          : "",
+    ),
+    [pdf, report] = useState(true),
+    [chart, compare] = useState(template === "csv");
+  const [files, attach] = useState<File[]>([]),
+    [done, uploaded] = useState<File[]>([]),
+    [id, save] = useState(""),
+    [busy, stage] = useState(""),
+    [error, fail] = useState("");
+  function add(items: FileList) {
+    if (!c || busy) return;
+    const next = [...files, ...items];
+    if (next.length > c.max_files)
+      return fail("Maximum " + c.max_files + " files.");
+    for (const f of next) {
+      if (
+        !/^[A-Za-z0-9_-][A-Za-z0-9_. -]{0,95}\.(csv|txt|md|pdf)$/i.test(f.name)
+      )
+        return fail(
+          "Use a simple CSV, PDF, TXT or MD filename with up to 96 characters before the extension.",
+        );
+      if (!f.size || f.size > c.max_mb * 1048576)
+        return fail(
+          f.name + " must contain data and be at most " + c.max_mb + " MB.",
+        );
+      if (next.some((g) => g !== f && g.name === f.name))
+        return fail("File already selected.");
+    }
+    if (next.reduce((n, f) => n + f.size, 0) > c.total_mb * 1048576)
+      return fail("Combined files exceed " + c.total_mb + " MB.");
+    attach(next);
+    fail("");
+  }
+  async function submit() {
+    if (busy || !objective.trim()) return;
+    fail("");
+    stage("Creating mission");
+    try {
+      const mid =
+        id ||
+        (
+          await api.create({
+            objective: objective.trim(),
+            pdf_report: pdf,
+            comparison_chart: chart,
+          })
+        ).mission_id;
+      save(mid);
+      for (const f of files)
+        if (!done.includes(f)) {
+          stage("Uploading " + f.name);
+          await api.upload(mid, f);
+          uploaded((prev) => [...prev, f]);
+        }
+      stage("Starting mission");
+      await api.action(mid, "start");
+      navigate("/mission/" + mid);
+    } catch (e) {
+      fail(errorText(e));
+    } finally {
+      stage("");
+    }
+  }
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        submit();
+      }}
+    >
+      <section className="panel">
+        <h3>
+          <label htmlFor="goal">Mission objective</label>
+        </h3>
+        <textarea
+          id="goal"
+          required
+          disabled={!!id || !!busy}
+          maxLength={6000}
+          rows={5}
+          placeholder="What should the agents accomplish?"
+          value={objective}
+          onChange={(e) => edit(e.target.value)}
+        />
+        <div className="row">
+          <small>Examples</small>
+          {(["csv", "pdf"] as const).map((k) => (
+            <button
+              type="button"
+              key={k}
+              disabled={!!id || !!busy}
+              onClick={() => {
+                edit(examples[k]);
+                compare(k === "csv");
+              }}
+            >
+              {k === "csv" ? "Compare product revenue" : "Summarize a PDF"}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section className="panel">
+        <h3>Input files</h3>
+        <Notice {...caps} />
+        {c && (
+          <label
+            className="drop"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              add(e.dataTransfer.files);
+            }}
+          >
+            <CloudUpload />
+            Drop files here or browse
+            <small>
+              CSV, PDF, TXT, MD · {c.max_files} files · {c.max_mb} MB each ·{" "}
+              {c.total_mb} MB total
+            </small>
+            <input
+              type="file"
+              multiple
+              disabled={!!busy}
+              accept=".csv,.pdf,.txt,.md"
+              onChange={(e) => {
+                if (e.target.files) add(e.target.files);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
+        {files.map((f) => (
+          <div key={f.name} className="line">
+            <FileText />
+            <div>
+              {f.name}
+              <small>
+                {f.name.split(".").pop()?.toUpperCase()} · {size(f.size)} ·{" "}
+                {done.includes(f)
+                  ? "Uploaded"
+                  : busy === "Uploading " + f.name
+                    ? "Uploading"
+                    : "Queued"}
+              </small>
+            </div>
+            {!done.includes(f) && (
+              <button
+                type="button"
+                aria-label={"Remove " + f.name}
+                disabled={!!busy}
+                onClick={() => {
+                  attach(files.filter((x) => x !== f));
+                  fail("");
+                }}
+              >
+                <X />
+              </button>
+            )}
+          </div>
+        ))}
+      </section>
+      <fieldset className="panel" disabled={!!id || !!busy}>
+        <h3>Deliverables</h3>
+        <div className="grid2">
+          <label>
+            <input
+              type="checkbox"
+              checked={pdf}
+              onChange={(e) => report(e.target.checked)}
+            />{" "}
+            Generate PDF report
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={chart}
+              onChange={(e) => compare(e.target.checked)}
+            />{" "}
+            Generate comparison chart
+            <small>Requires suitable grouped data.</small>
+          </label>
+        </div>
+      </fieldset>
+      {error && (
+        <div role="alert" className="warning">
+          {error}{" "}
+          {id && (
+            <>
+              Accepted inputs are saved. Retry here or{" "}
+              <Link to={"/mission/" + id}>inspect mission</Link>.
+            </>
+          )}
+        </div>
+      )}
+      <div className="between">
+        <small>One active mission at a time</small>
+        <button
+          className="primary"
+          disabled={!!busy || !objective.trim() || !c}
+        >
+          <Play />
+          {busy || (id ? "Retry mission" : "Start mission")}
+        </button>
+      </div>
+    </form>
+  );
+}
+const finished = (r: Result) => !active(r.status);
+export function Workspace({ id, results }: { id: string; results: boolean }) {
+  const load = useLoad(
+      useCallback(() => api.result(id), [id]),
+      1500,
+      finished,
+    ),
+    r = load.data;
+  const [pending, set] = useState(""),
+    [error, fail] = useState("");
+  async function cancel() {
+    set("Cancellation requested");
+    try {
+      await api.action(id, "cancel");
+      load.retry();
+    } catch (e) {
+      set("");
+      fail(errorText(e));
+    }
+  }
+  if (!r) return <Notice {...load} />;
+  const end = finished(r),
+    show = end && results,
+    events = r.events,
+    start = events.find((e) => e.event_type === "mission_started"),
+    last = events.at(-1),
+    count = r.tasks.length,
+    done = r.summary.task_counts.completed || 0;
+  const seconds = start
+    ? Math.max(
+        0,
+        Math.round(
+          ((end && last ? Date.parse(last.timestamp) : Date.now()) -
+            Date.parse(start.timestamp)) /
+            1000,
+        ),
+      )
+    : null;
+  const agent = events
+    .filter((e) =>
+      ["agent_started", "agent_completed", "agent_failed"].includes(
+        e.event_type,
+      ),
+    )
+    .at(-1);
+  const current =
+    !end && agent?.event_type === "agent_started"
+      ? agent.agent_role
+      : undefined;
+  return (
+    <>
+      <Notice {...load} />
+      <section className="panel">
+        <div className="between">
+          <Badge s={r.status} />
+          {end ? (
+            <Link
+              className="btn primary"
+              to={"/mission/" + id + (show ? "" : "/results")}
+            >
+              {show ? "Execution log" : "View results"} <ArrowRight />
+            </Link>
+          ) : (
+            <button disabled={!!pending} onClick={cancel}>
+              <Square />
+              {pending || "Cancel mission"}
+            </button>
+          )}
+        </div>
+        <h3>{r.summary.objective}</h3>
+        <code>{id}</code>
+        {!end && r.status !== "created" && (
+          <progress
+            aria-label="Tasks completed"
+            max={count || 1}
+            value={count ? done : undefined}
+          />
+        )}
+        <div className="grid4">
+          {Object.entries({
+            Elapsed:
+              seconds === null
+                ? "—"
+                : Math.floor(seconds / 60) + "m " + (seconds % 60) + "s",
+            Tasks: done + " / " + count + " done",
+            "Tool runs": r.tool_executions,
+            Generations: r.metrics.generation_requests,
+          }).map(([k, v]) => (
+            <div key={k}>
+              <small>{k}</small>
+              <strong>{v}</strong>
+            </div>
+          ))}
+        </div>
+      </section>
+      {(error || r.failure) && (
+        <div className="warning">{error || r.failure?.message}</div>
+      )}
+      {r.status === "partially_completed" && (
+        <div className="warning">
+          Review pending. Validated evidence or files may be available even
+          though some requirements remain unresolved.
+        </div>
+      )}
+      {show ? (
+        <Findings r={r} />
+      ) : (
+        <>
+          <div className="between">
+            <h3>Agent activity</h3>
+            {current && <Badge s={current} />}
+          </div>
+          <small>
+            Blue border indicates the active agent. Green icons mark completed
+            calls.
+          </small>
+          <Roster
+            current={current}
+            done={
+              new Set(
+                events
+                  .filter((e) => e.event_type === "agent_completed")
+                  .map((e) => e.agent_role || ""),
+              )
+            }
+          />
+          <div className="boards">
+            <section>
+              <h3>Task board</h3>
+              {!count && <p>No tasks assigned.</p>}
+              {r.tasks.map((task) => (
+                <TaskCard task={task} key={task.definition.task_id} />
+              ))}
+            </section>
+            <Timeline events={events} />
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+function TaskCard({ task: t }: { task: Result["tasks"][number] }) {
+  const d = t.definition;
+  return (
+    <article className="panel">
+      <div className="between">
+        <code>
+          {d.task_id} · {d.assigned_agent}
+        </code>
+        <Badge s={t.status} />
+      </div>
+      <h4>{d.description}</h4>
+      <small>Depends on {d.dependencies.join(", ") || "no prior tasks"}</small>
+      <p>{d.expected_output}</p>
+      {d.required_capabilities.join(" · ")}
+      {t.failure && <div className="warning">{t.failure.message}</div>}
+      {t.output?.interpretation && <p>{t.output.interpretation}</p>}
+      <code>{t.evidence_references.join(", ")}</code>
+    </article>
+  );
+}
+function Timeline({ events }: { events: Result["events"] }) {
+  const [q, filter] = useState("");
+  return (
+    <section>
+      <div className="between">
+        <h3>Timeline</h3>
+        <input
+          aria-label="Filter events"
+          placeholder="Filter events"
+          value={q}
+          onChange={(e) => filter(e.target.value)}
+        />
+      </div>
+      <div className="panel log" tabIndex={0}>
+        {events.map((e) => {
+          const title = [
+            e.event_type.replaceAll("_", " "),
+            e.agent_role,
+            e.task_id,
+            e.metadata.tool_id,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          return (
+            (title + " " + e.summary)
+              .toLowerCase()
+              .includes(q.toLowerCase()) && (
+              <article key={e.sequence}>
+                <small>{new Date(e.timestamp).toLocaleTimeString()}</small>
+                <strong>{title}</strong>
+                <p>{e.summary}</p>
+              </article>
+            )
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+function Findings({ r }: { r: Result }) {
+  const report = r.report,
+    files = useLoad(useCallback(() => api.files(r.mission_id), [r.mission_id]));
+  const notes = new Set([
+    ...r.summary.limitations,
+    ...(report?.limitations || []),
+    ...(report?.unverified_findings || []),
+  ]);
+  return (
+    <>
+      <section className="panel">
+        <h3>{report?.report_title || "Mission summary"}</h3>
+        <div className="row">
+          Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
+          <Badge s={r.verification_verdict || "Unavailable"} />
+        </div>
+        {Array.from(notes).map((n) => (
+          <div className="warning" key={n}>
+            {n}
+          </div>
+        ))}
+      </section>
+      <h3>Tool evidence & citations</h3>
+      {report?.validated_research
+        ?.flatMap((s) => s.findings)
+        .map((c, i) => (
+          <article key={i} className="panel">
+            {c.finding}
+            <small>
+              Page {c.page} · {c.source_id} · {c.result_id}
+            </small>
+          </article>
+        ))}
+      <div className="grid2">
+        {r.numerical_results.map((n) => (
+          <article className="panel" key={n.result_id}>
+            <h3>{n.tool.replaceAll("_", " ")}</h3>
+            <code>{n.result_id}</code>
+            <Numbers data={n.data} />
+          </article>
+        ))}
+      </div>
+      {report && (
+        <details open={r.status === "completed"}>
+          <summary>
+            {r.status === "completed"
+              ? "Report summary"
+              : "Unverified report text · May conflict with tool evidence"}
+          </summary>
+          <p>{report.executive_summary}</p>
+          {report.key_findings?.map((t, i) => (
+            <p key={i}>{t}</p>
+          ))}
+          {report.sections?.map((s, i) => (
+            <details key={i}>
+              <summary>{s.heading}</summary>
+              <p>{s.content}</p>
+            </details>
+          ))}
+        </details>
+      )}
+      <h3>Deliverables</h3>
+      <Notice {...files} />
+      {files.data?.length === 0 && <p>No authorized files available.</p>}
+      {files.data?.map((f) => (
+        <FileCard
+          key={f.artifact_id}
+          id={r.mission_id}
+          file={f}
+          partial={r.status === "partially_completed"}
+        />
+      ))}
+    </>
+  );
+}
+function Numbers({ data }: { data: Record<string, unknown> }) {
+  const rows: Record<string, unknown>[] = Array.isArray(data.rows)
+    ? data.rows
+    : [data];
+  const cols = Object.keys(rows[0] || {});
+  return (
+    <div className="scroll">
+      {!Array.isArray(data.rows) ? (
+        Object.entries(data).map(([k, v]) => (
+          <div key={k} className="line">
+            {k}
+            <strong>
+              {typeof v === "number"
+                ? v.toLocaleString("en-US", { maximumSignificantDigits: 12 })
+                : String(v)}
+            </strong>
+          </div>
+        ))
+      ) : (
+        <table>
+          <caption>{String(data.operation || "")}</caption>
+          <thead>
+            <tr>
+              {cols.map((c) => (
+                <th key={c}>{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={i}>
+                {cols.map((c) => (
+                  <td key={c}>
+                    {typeof row[c] === "number"
+                      ? row[c].toLocaleString("en-US", {
+                          maximumSignificantDigits: 12,
+                        })
+                      : String(row[c])}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+function FileCard({
+  file: f,
+  id,
+  partial,
+}: {
+  file: Artifact;
+  id: string;
+  partial: boolean;
+}) {
+  const blob = useLoad(
+    useCallback(() => api.blob(id, f.artifact_id), [id, f.artifact_id]),
+  );
+  const dialog = useRef<HTMLDialogElement>(null),
+    [url, set] = useState(""),
+    [broken, fail] = useState(false);
+  useEffect(() => {
+    if (!blob.data) return;
+    const href = URL.createObjectURL(blob.data);
+    set(href);
+    return () => URL.revokeObjectURL(href);
+  }, [blob.data]);
+  const image = f.media_type === "image/png",
+    pdf = f.media_type === "application/pdf";
+  return (
+    <article className="panel">
+      <div className="between">
+        <div>
+          <strong>{f.filename}</strong>
+          <small>
+            {f.media_type} · {size(f.size_bytes)} · Integrity checked ·{" "}
+            {partial ? "Review pending" : "Completed mission"}
+          </small>
+        </div>
+        {url && (
+          <div className="row">
+            {(image || pdf) && (
+              <button onClick={() => dialog.current?.showModal()}>
+                <Expand /> Preview
+              </button>
+            )}
+            <a className="btn primary" href={url} download={f.filename}>
+              <Download /> Download
+            </a>
+          </div>
+        )}
+      </div>
+      <Notice {...blob} />
+      {broken && <p>Image preview unavailable. Try downloading the file.</p>}
+      {url && image && !broken && (
+        <img src={url} alt={f.filename} onError={() => fail(true)} />
+      )}
+      <dialog ref={dialog} aria-label={f.filename}>
+        <button onClick={() => dialog.current?.close()}>
+          <X /> Close
+        </button>
+        {url &&
+          (image ? (
+            <img src={url} alt={f.filename} />
+          ) : pdf ? (
+            <iframe title={f.filename} src={url} />
+          ) : null)}
+      </dialog>
+      <code>{f.source_refs.join(" · ")}</code>
+    </article>
+  );
+}

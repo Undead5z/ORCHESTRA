@@ -34,7 +34,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = app_settings
         app.state.llm_client = LLMClient(app_settings)
         logger.info("%s %s started in %s", app_settings.app_name, app_settings.app_version, app_settings.app_env)
+        from app.api.missions import Runner, MissionService
+        app.state.runner = Runner(MissionService(settings=app_settings))
         yield
+        app.state.runner.pool.shutdown(wait=True)
         logger.info("%s stopped", app_settings.app_name)
 
     app = FastAPI(
@@ -46,7 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[app_settings.frontend_url],
+        allow_origins=[app_settings.frontend_url, 'http://127.0.0.1:5173'],
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],

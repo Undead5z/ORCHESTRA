@@ -7,7 +7,7 @@ from enum import Enum
 from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.evidence import EvidenceReference
-from app.schemas.tasks import ToolExecutionResult
+from app.schemas.tasks import ToolExecutionResult, PageCitation
 
 
 class ReviewSeverity(str, Enum):
@@ -31,7 +31,20 @@ class ReviewIssue(BaseModel):
     supporting_references: list[str] = Field(default_factory=list)
 
 
-class CriticInput(BaseModel):
+class ResearchSummary(BaseModel):
+    task_id: str
+    requirement: str
+    status: str
+    findings: list[PageCitation]
+    rendered_summary: str
+    limitations: list[str]
+
+
+class GovernanceInput(BaseModel):
+    validated_research: list[ResearchSummary] = Field(default_factory=list)
+
+
+class CriticInput(GovernanceInput):
     mission_objective: str
     task_requirements: list[str] = Field(default_factory=list)
     expected_deliverables: list[str] = Field(default_factory=list)
@@ -83,7 +96,7 @@ class VerificationCheck(BaseModel):
     mandatory: bool = True
 
 
-class VerificationInput(BaseModel):
+class VerificationInput(GovernanceInput):
     mission_objective: str
     success_criteria: list[str] = Field(default_factory=list)
     candidate_findings: list[str] = Field(default_factory=list)
@@ -117,7 +130,7 @@ class ReportSection(BaseModel):
     evidence_references: list[str] = Field(default_factory=list)
 
 
-class ReportingInput(BaseModel):
+class ReportingInput(GovernanceInput):
     mission_objective: str
     requested_report_format: str = "structured_report"
     research_findings: list[str] = Field(default_factory=list)

@@ -62,6 +62,8 @@ class MissionSuccessCriteria(BaseModel):
 
 
 class MissionInput(BaseModel):
+    pdf_report: bool = False
+    comparison_chart: bool = False
     objective: str = Field(min_length=1, max_length=6000)
     title: str | None = Field(default=None, max_length=200)
     source_excerpts: list[DocumentExcerpt] = Field(default_factory=list)
@@ -105,6 +107,7 @@ class MissionFailure(BaseModel):
 
 
 class MissionExecutionMetrics(BaseModel):
+    correction_attempts: int = 0
     graph_steps: int = 0
     agent_calls: int = 0
     generation_requests: int = 0
@@ -119,6 +122,8 @@ class MissionCancellation(BaseModel):
 
 
 class MissionSummary(BaseModel):
+    created_at: datetime | None = None
+    artifact_count: int = 0
     mission_id: str
     status: MissionStatus
     title: str
@@ -128,6 +133,10 @@ class MissionSummary(BaseModel):
 
 
 class MissionResult(BaseModel):
+    tool_executions: int = 0
+    numerical_results: list[dict[str, Any]] = Field(default_factory=list)
+    verification_verdict: str | None = None
+    review_verdict: str | None = None
     mission_id: str
     status: MissionStatus
     summary: MissionSummary

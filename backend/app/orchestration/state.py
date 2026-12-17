@@ -27,6 +27,10 @@ class MissionRuntime:
         self.started_at: datetime | None = None
         self.current_task_id: str | None = None
         self.limitations: list[str] = []
+        self.inputs = {}
+        self.decisions = []
+        self.input_file_ids: list[str] = []
+        self.tool_results: list[dict[str, Any]] = []
 
     def event(self, event_type: MissionEventType, summary: str, **kwargs: Any) -> None:
         self.events.append(MissionEvent(mission_id=self.definition.mission_id, sequence=len(self.events)+1, timestamp=datetime.now(timezone.utc), event_type=event_type, summary=summary, **kwargs))

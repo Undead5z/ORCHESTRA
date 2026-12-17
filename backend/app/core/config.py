@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, HttpUrl, field_validator
+from pydantic import Field, HttpUrl, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -72,8 +72,36 @@ class Settings(BaseSettings):
     max_mission_generation_requests: int = Field(default=30, ge=1, le=200)
     max_mission_total_tokens: int = Field(default=50000, ge=1, le=1_000_000)
     mission_timeout_seconds: int = Field(default=900, ge=1, le=3600)
+    max_mission_tool_calls: int = Field(default=30, ge=1, le=100)
+    max_task_tool_calls: int = Field(default=8, ge=1, le=100)
+    max_agent_tool_iterations: int = Field(default=8, ge=1, le=100)
+    max_mission_tool_attempts: int = Field(default=60, ge=1, le=500)
+    max_task_tool_attempts: int = Field(default=16, ge=1, le=500)
+    max_tool_execution_seconds: int = Field(default=60, ge=1, le=600)
+    max_input_file_size_mb: int = Field(default=20, ge=1, le=100)
+    max_mission_input_files: int = Field(default=10, ge=1, le=100)
+    max_mission_input_size_mb: int = Field(default=100, ge=1, le=1000)
+    max_csv_rows: int = Field(default=100000, ge=1, le=1_000_000)
+    max_csv_columns: int = Field(default=100, ge=1, le=1000)
+    max_pdf_pages: int = Field(default=100, ge=1, le=1000)
+    max_text_extract_chars: int = Field(default=30000, ge=1, le=1_000_000)
+    max_artifact_size_mb: int = Field(default=20, ge=1, le=100)
+    max_mission_artifacts: int = Field(default=20, ge=1, le=100)
+    max_mission_output_size_mb: int = Field(default=100, ge=1, le=1000)
+    max_tool_result_items: int = Field(default=500, ge=1, le=1000)
+    max_tool_argument_bytes: int = Field(default=65536, ge=1, le=1_000_000)
+    max_tool_result_bytes: int = Field(default=262144, ge=1, le=10_000_000)
+    max_chart_data_points: int = Field(default=1000, ge=1, le=10000)
     database_url: str = "sqlite:///./orchestra.db"
     log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def validate_resource_relationships(self):
+        if self.max_mission_input_size_mb < self.max_input_file_size_mb: raise ValueError("MAX_MISSION_INPUT_SIZE_MB must cover one input file")
+        if self.max_mission_output_size_mb < self.max_artifact_size_mb: raise ValueError("MAX_MISSION_OUTPUT_SIZE_MB must cover one artifact")
+        if self.max_mission_tool_attempts < self.max_mission_tool_calls: raise ValueError("MAX_MISSION_TOOL_ATTEMPTS must be at least MAX_MISSION_TOOL_CALLS")
+        if self.max_task_tool_attempts < self.max_task_tool_calls: raise ValueError("MAX_TASK_TOOL_ATTEMPTS must be at least MAX_TASK_TOOL_CALLS")
+        return self
 
     @field_validator("llm_provider")
     @classmethod

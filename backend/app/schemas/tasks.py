@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.agents import AgentRole
 
@@ -20,7 +20,13 @@ class TaskDependency(BaseModel):
     task_id: str = Field(min_length=1, max_length=80)
 
 
+class OperationRequirement(BaseModel):
+    tool_id: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+
 class TaskDefinition(BaseModel):
+    operations: list[OperationRequirement] = Field(default_factory=list, max_length=16)
     task_id: str = Field(min_length=1, max_length=80)
     assigned_agent: AgentRole
     description: str = Field(min_length=1, max_length=2000)
@@ -31,6 +37,9 @@ class TaskDefinition(BaseModel):
 
 
 class ManagerInput(BaseModel):
+    task_limit: int = 15
+    files: list[dict] = Field(default_factory=list)
+    worker_tools: dict[str, list[str]] = Field(default_factory=dict)
     user_objective: str = Field(min_length=1, max_length=6000)
     available_input_files: list[str] = Field(default_factory=list)
     available_agent_roles: list[AgentRole] = Field(default_factory=lambda: list(AgentRole))
@@ -78,6 +87,39 @@ class ToolExecutionResult(BaseModel):
     summary: str = ""
 
 
+class WorkerDecisionType(str, Enum): REQUEST_TOOLS="request_tools"; COMPLETE_TASK="complete_task"; RECOVERABLE_PROBLEM="recoverable_problem"; BLOCKED="blocked"
+class TrustedToolObservation(BaseModel):
+    arguments: dict = Field(default_factory=dict)
+    error_code: str | None = None
+    invocation_id: str; result_id: str; tool_id: str; status: str; data: dict[str,Any]=Field(default_factory=dict); input_references: list[str]=Field(default_factory=list); artifact_references: list[str]=Field(default_factory=list); error: str|None=None
+class PageCitation(BaseModel):
+    model_config = {"extra":"forbid"}
+    source_id: str
+    result_id: str
+    page: int = Field(ge=1, strict=True)
+    finding: str = Field(min_length=1)
+
+
+class WorkerDecision(BaseModel):
+    citations: list[PageCitation] = Field(default_factory=list, max_length=100)
+    model_config={"extra":"forbid"}
+    decision: WorkerDecisionType
+    tool_calls: list[ProposedToolCall]=Field(default_factory=list,max_length=8)
+    outcome: str|None=None
+    evidence_references: list[str]=Field(default_factory=list,max_length=50)
+    artifact_references: list[str]=Field(default_factory=list,max_length=50)
+    problem: str|None=None
+    correction_possible: bool|None=None
+    blocking_reason: str|None=None
+    @model_validator(mode="after")
+    def validate_decision(self):
+        if self.decision==WorkerDecisionType.REQUEST_TOOLS and not self.tool_calls: raise ValueError("Tool request requires proposals.")
+        if self.decision!=WorkerDecisionType.REQUEST_TOOLS and self.tool_calls: raise ValueError("Only tool requests may include proposals.")
+        if self.decision==WorkerDecisionType.COMPLETE_TASK and not self.outcome: raise ValueError("Completion requires outcome.")
+        if self.decision==WorkerDecisionType.RECOVERABLE_PROBLEM and not self.problem: raise ValueError("Problem requires description.")
+        if self.decision==WorkerDecisionType.BLOCKED and not self.blocking_reason: raise ValueError("Blocked decision requires reason.")
+        return self
+
 class ExecutionProposalStatus(str, Enum):
     AWAITING_TOOL_EXECUTION = "awaiting_tool_execution"
     BLOCKED = "blocked"
@@ -86,6 +128,7 @@ class ExecutionProposalStatus(str, Enum):
 
 
 class ExecutionInput(BaseModel):
+    operations_covered: bool = False
     assigned_task: TaskDefinition
     mission_objective: str = Field(min_length=1)
     available_tools: list[ToolDefinition] = Field(default_factory=list)

@@ -4,6 +4,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import re
 from typing import Any
+from app.core.llm import LLMClient, LLMError, request_meter
+from app.core.exceptions import AgentExecutionException
+from app.services.workspace_service import WorkspaceError
+from app.orchestration.requirements import accepts, covers, required_tools
+from app.schemas.events import MissionEventType as Event
 
 from app.agents.registry import AgentRegistry
 from app.orchestration.context import MissionContextBuilder
@@ -15,20 +20,24 @@ from app.schemas.evidence import EvidenceReference
 from app.schemas.events import MissionEventType
 from app.schemas.missions import MissionStatus, RuntimeTask, RuntimeTaskStatus
 from app.schemas.tasks import ExecutionProposalStatus
+from app.schemas.tools import ToolInvocation, ToolExecutionStatus
 from app.schemas.verification import CheckStatus, CriticInput, VerificationCheck, VerificationInput, VerificationVerdict, ReportingInput, VerificationOutput
 
 
 class OrchestrationNodes:
-    def __init__(self, registry: AgentRegistry) -> None:
+    def __init__(self, registry: AgentRegistry, tool_executor: Any | None = None) -> None:
         self.registry = registry
+        self.tool_executor = tool_executor
         self.scheduler = DependencyScheduler()
-        self.context = MissionContextBuilder()
+        self.context = MissionContextBuilder(getattr(tool_executor, "registry", None))
 
     @staticmethod
     def _state(runtime: MissionRuntime) -> GraphState:
         return {"runtime": runtime}
 
     def _tick(self, runtime: MissionRuntime) -> bool:
+        if runtime.failure or runtime.status == MissionStatus.CANCELLED:
+            return False
         runtime.metrics.graph_steps += 1
         if runtime.metrics.graph_steps > runtime.definition.configuration.budget.max_steps:
             runtime.fail("step_budget_exhausted", "Mission graph step budget exhausted.")
@@ -52,30 +61,32 @@ class OrchestrationNodes:
     def _invoke(self, runtime: MissionRuntime, role: AgentRole, payload: Any, task_id: str | None = None):
         budget = runtime.definition.configuration.budget
         agent = self.registry.get_by_role(role)
-        correction_reserve = getattr(getattr(agent, "configuration", None), "structured_output_retries", 0) + 1
-        if runtime.metrics.agent_calls >= budget.max_agent_calls or runtime.metrics.generation_requests + correction_reserve > budget.max_generation_requests:
+
+        if (runtime.metrics.usage.total_tokens or 0) >= budget.max_total_tokens:
+            runtime.fail("token_budget_exhausted", "Token budget exhausted.", task_id)
+            runtime.event(Event.BUDGET_EXHAUSTED, "Token budget exhausted.", task_id=task_id)
+            return None
+        if runtime.metrics.agent_calls >= budget.max_agent_calls or runtime.metrics.generation_requests >= budget.max_generation_requests:
             runtime.fail("request_budget_exhausted", "Mission agent or generation-request budget exhausted.", task_id)
             runtime.event(MissionEventType.BUDGET_EXHAUSTED, "Mission agent or generation-request budget exhausted.", task_id=task_id)
             return None
         runtime.metrics.agent_calls += 1
         runtime.event(MissionEventType.AGENT_STARTED, f"{role.value} agent started.", agent_role=role, task_id=task_id)
         result = self.registry.get_by_role(role).run(payload, AgentExecutionContext(mission_id=runtime.definition.mission_id, task_id=task_id))
-        # A structured correction is an additional real provider request.
-        runtime.metrics.generation_requests += 1 + result.metadata.correction_attempts
-        usage = result.metadata.usage
-        if usage.total_tokens is None:
-            runtime.metrics.usage_complete = False
-        else:
-            runtime.metrics.usage.total_tokens = (runtime.metrics.usage.total_tokens or 0) + usage.total_tokens
-        for field in ("prompt_tokens", "completion_tokens"):
-            value = getattr(usage, field)
-            if value is None:
-                runtime.metrics.usage_complete = False
-            else:
-                setattr(runtime.metrics.usage, field, (getattr(runtime.metrics.usage, field) or 0) + value)
+        if not isinstance(getattr(agent, "llm", None), LLMClient):
+            runtime.metrics.generation_requests += 1 + result.metadata.correction_attempts
+            request_meter.get().record(result.metadata.usage)
+        if runtime.cancellation.requested:
+            self._cancel(runtime)
+            return None
+        if runtime.failure:
+            return None
         if runtime.metrics.usage.total_tokens and runtime.metrics.usage.total_tokens > budget.max_total_tokens:
             runtime.fail("token_budget_exhausted", "Mission token budget exceeded.", task_id)
             runtime.event(MissionEventType.BUDGET_EXHAUSTED, "Mission token budget exceeded.", task_id=task_id)
+            return None
+        if (datetime.now(timezone.utc)-runtime.started_at).total_seconds() >= budget.timeout_seconds:
+            runtime.fail("mission_timeout", "Mission deadline exceeded.", task_id)
             return None
         if result.metadata.status == ExecutionStatus.FAILED or result.output is None:
             runtime.event(MissionEventType.AGENT_FAILED, f"{role.value} agent failed.", agent_role=role, task_id=task_id, metadata={"code": result.error.code if result.error else "agent_error"})
@@ -96,7 +107,7 @@ class OrchestrationNodes:
         runtime.event(MissionEventType.PLANNING_STARTED, "Manager planning started.")
         result = self._invoke(runtime, AgentRole.MANAGER, self.context.manager_input(runtime))
         if result is None or result.output is None:
-            if runtime.failure is None: runtime.fail("manager_failed", "Manager planning failed.")
+            if runtime.failure is None and not runtime.cancellation.requested: runtime.fail("manager_failed", "Manager planning failed.")
             return self._state(runtime)
         output = result.output
         runtime.plan = output.model_dump(mode="json")
@@ -106,8 +117,30 @@ class OrchestrationNodes:
             runtime.limitations.extend(output.clarification_questions or ["Manager requires clarification."])
             return self._state(runtime)
         if len(output.planned_tasks) > runtime.definition.configuration.budget.max_tasks:
+            runtime.event(Event.BUDGET_EXHAUSTED, "Plan exceeds task limit.")
             runtime.fail("task_budget_exhausted", "Manager plan exceeds mission task budget.")
             return self._state(runtime)
+        if not output.planned_tasks:
+            runtime.fail("empty_plan", "No executable work was planned.")
+            return self._state(runtime)
+        # Scope optional model suggestions before accepting a simple file plan.
+        if len(output.planned_tasks) == 1 and len(runtime.inputs) == 1:
+            proposal = output.planned_tasks[0].model_copy(deep=True)
+            objective = runtime.definition.input.objective.lower()
+            fmt = next(iter(runtime.inputs.values()))["media_type"]
+            redundant = set()
+            if fmt == ".pdf" and "read_pdf" in required_tools(proposal):
+                redundant.add("read_text")
+                if not re.search("metadata|inspect|page count", objective):
+                    redundant.add("inspect_file")
+            if fmt == ".csv" and "group_data" in required_tools(proposal):
+                if not re.search("filter|subset|where|only|above|below|exclude|greater|less|threshold", objective):
+                    redundant.add("filter_data")
+                if not re.search("chart|plot|graph|visual", objective):
+                    redundant.update(["generate_chart","generate_comparison_chart"])
+            proposal.required_capabilities = list(dict.fromkeys(
+                c for c in proposal.required_capabilities if c.removeprefix("tool:") not in redundant))
+            output = output.model_copy(update={"planned_tasks":[proposal]})
         runtime.tasks = {task.task_id: RuntimeTask(definition=task) for task in output.planned_tasks}
         runtime.limitations.extend(output.unsupported_requirements)
         runtime.event(MissionEventType.PLAN_VALIDATED, "Manager plan passed deterministic validation.", agent_role=AgentRole.MANAGER)
@@ -117,7 +150,11 @@ class OrchestrationNodes:
     def schedule(self, state: GraphState) -> GraphState:
         runtime = state["runtime"]
         if not self._tick(runtime): return self._state(runtime)
+        pending = [t for t in runtime.tasks.values() if t.status == RuntimeTaskStatus.PENDING]
         task = self.scheduler.next(runtime.tasks)
+        for t in pending:
+            if t.status == RuntimeTaskStatus.BLOCKED:
+                runtime.event(Event.TASK_BLOCKED, "Dependency unresolved.", task_id=t.task_id)
         for ready in self.scheduler.ready(runtime.tasks):
             runtime.event(MissionEventType.TASK_READY, f"Task {ready.task_id} is ready.", task_id=ready.task_id)
         runtime.current_task_id = task.task_id if task else None
@@ -132,6 +169,13 @@ class OrchestrationNodes:
         transition_task(task, RuntimeTaskStatus.RUNNING)
         task.started_at = datetime.now(timezone.utc); task.attempt_count += 1
         runtime.event(MissionEventType.TASK_STARTED, f"Task {task.task_id} started.", task_id=task.task_id, agent_role=task.definition.assigned_agent)
+        role = task.definition.assigned_agent
+        if runtime.inputs or required_tools(task.definition):
+            if role in {AgentRole.RESEARCHER, AgentRole.EXECUTOR} and hasattr(self.registry.get_by_role(role), "decide_with_metadata"):
+                return self._worker_loop(runtime, task)
+            task.status = RuntimeTaskStatus.BLOCKED
+            runtime.event(Event.TASK_BLOCKED, "Tool worker unavailable.", task_id=task.task_id)
+            return self._state(runtime)
         if task.definition.assigned_agent == AgentRole.RESEARCHER:
             result = self._invoke(runtime, AgentRole.RESEARCHER, self.context.research_input(runtime, task.definition), task.task_id)
         elif task.definition.assigned_agent == AgentRole.EXECUTOR:
@@ -153,13 +197,163 @@ class OrchestrationNodes:
             transition_task(task, RuntimeTaskStatus.COMPLETED)
         else:
             runtime.proposed_tool_calls.extend(item.model_dump(mode="json") for item in result.output.proposed_tool_calls)
-            if result.output.status in {ExecutionProposalStatus.AWAITING_TOOL_EXECUTION, ExecutionProposalStatus.BLOCKED}:
+            if result.output.status in {ExecutionProposalStatus.AWAITING_TOOL_EXECUTION, ExecutionProposalStatus.BLOCKED} or result.output.proposed_tool_calls:
                 transition_task(task, RuntimeTaskStatus.AWAITING_TOOL)
-                runtime.limitations.append("Required tool operations were proposed but are unavailable in Phase 3.")
-                runtime.event(MissionEventType.TOOL_PROPOSED, "Execution agent proposed unexecuted tool work.", task_id=task.task_id, agent_role=AgentRole.EXECUTOR)
+                runtime.limitations.append("Required tool operations were not completed.")
+                runtime.event(MissionEventType.TOOL_PROPOSED, "Execution agent proposed controlled tool work.", task_id=task.task_id, agent_role=AgentRole.EXECUTOR)
             else:
                 transition_task(task, RuntimeTaskStatus.COMPLETED)
         runtime.event(MissionEventType.TASK_COMPLETED, f"Task {task.task_id} processed as {task.status.value}.", task_id=task.task_id)
+        return self._state(runtime)
+
+    def _worker_loop(self, runtime, task):
+        role = task.definition.assigned_agent
+        agent = self.registry.get_by_role(role)
+        mid = runtime.definition.mission_id
+        budget = runtime.definition.configuration.budget
+        metrics = runtime.metrics
+        tools = self.context.tools(role)
+        observations = [self.tool_executor.observation(self.tool_executor.results[ref])
+                        for dep in task.definition.dependencies for ref in runtime.tasks[dep].evidence_references
+                        if ref in self.tool_executor.results]
+        interpretation = None
+        findings = []
+
+        def emit(kind, **metadata):
+            runtime.event(kind, kind.value, task_id=task.task_id, agent_role=role, metadata=metadata)
+
+        def active():
+            if runtime.cancellation.requested:
+                self._cancel(runtime)
+                return False
+            if (datetime.now(timezone.utc)-runtime.started_at).total_seconds() >= budget.timeout_seconds:
+                runtime.fail("mission_timeout", "Mission deadline exceeded.", task.task_id)
+            return not runtime.failure
+
+        while self._tick(runtime):
+            if (metrics.usage.total_tokens or 0) >= budget.max_total_tokens:
+                emit(Event.BUDGET_EXHAUSTED, code="token_budget_exhausted")
+                runtime.fail("token_budget_exhausted", "Token limit reached.", task.task_id)
+                break
+            if metrics.agent_calls >= budget.max_agent_calls or metrics.generation_requests >= budget.max_generation_requests:
+                emit(Event.BUDGET_EXHAUSTED)
+                runtime.fail("request_budget_exhausted", "Agent, generation or token limit reached.", task.task_id)
+                break
+            try:
+                self.tool_executor.workspace.consume_tool_iteration(mid, task.task_id)
+            except WorkspaceError:
+                emit(Event.BUDGET_EXHAUSTED, code="tool_iteration_budget_exhausted")
+                runtime.limitations.append("tool_iteration_budget_exhausted")
+                break
+            extra = {}
+            if role == AgentRole.RESEARCHER:
+                payload = self.context.research_input(runtime, task.definition)
+                extra["available_tools"] = tools
+                payload.assigned_task += " "+task.definition.expected_output
+            else:
+                payload = self.context.execution_input(runtime, task.definition)
+                successful = {r["result_id"] for r in runtime.tool_results
+                              if r["metadata"]["task_id"] == task.task_id and r["metadata"]["status"] == "succeeded"}
+                payload.operations_covered = covers(runtime, task, self.tool_executor, successful)
+            remaining = budget.max_generation_requests - metrics.generation_requests
+            payload.constraints = [*payload.constraints, f"Requests left including governance: {remaining}",
+                                   str({k:v["media_type"] for k,v in runtime.inputs.items()})]
+            if len(runtime.inputs)==1 and not task.definition.operations:
+                needed = required_tools(task.definition)
+                if role == AgentRole.RESEARCHER and needed == {"read_pdf"}:
+                    extra["available_tools"] = [t for t in tools if t.tool_id in needed]
+                if role == AgentRole.EXECUTOR and "group_data" in needed and needed <= {"group_data","calculate_statistics","inspect_csv"}:
+                    payload.available_tools = [t for t in tools if t.tool_id in needed | {"inspect_csv","calculate_statistics"}]
+            metrics.agent_calls += 1
+            emit(Event.AGENT_STARTED)
+            emit(Event.WORKER_REQUESTED)
+            if observations:
+                emit(Event.OBSERVATION_SUPPLIED, results=[o.result_id for o in observations])
+            try:
+                structured = agent.decide_with_metadata(payload, observations=observations.copy(), **extra)
+            except (AgentExecutionException, LLMError) as exc:
+                emit(Event.AGENT_FAILED, code=type(exc).__name__)
+                if isinstance(exc, AgentExecutionException):
+                    emit(Event.TOOL_REJECTED, code=exc.code)
+                    task.status = RuntimeTaskStatus.BLOCKED
+                elif active():
+                    runtime.fail("worker_failed", "Worker generation failed.", task.task_id)
+                break
+            if not isinstance(getattr(agent, "llm", None), LLMClient):
+                metrics.generation_requests += 1 + structured.correction_attempts
+                request_meter.get().record(structured)
+            decision = structured.value
+            runtime.decisions.append(dict(task=task.task_id, decision=decision.model_dump(mode="json")))
+            emit(Event.AGENT_COMPLETED, decision=decision.decision.value)
+            if not active():
+                break
+            if (metrics.usage.total_tokens or 0) > budget.max_total_tokens:
+                emit(Event.BUDGET_EXHAUSTED)
+                runtime.fail("token_budget_exhausted", "Token limit exceeded.", task.task_id)
+                break
+            if decision.decision == "complete_task":
+                if accepts(runtime, task, decision, self.tool_executor):
+                    transition_task(task, RuntimeTaskStatus.COMPLETED)
+                    task.evidence_references = decision.evidence_references
+                    interpretation = decision.outcome
+                    if decision.citations:
+                        findings = [item.model_dump(mode="json") for item in decision.citations]
+                        interpretation = " ".join(f"{c.source_id} Page {c.page}: {c.finding}" for c in decision.citations)
+                    if role == AgentRole.RESEARCHER:
+                        runtime.research_findings.append(interpretation)
+                    emit(Event.COMPLETION_ACCEPTED, results=task.evidence_references)
+                else:
+                    emit(Event.COMPLETION_REJECTED)
+                    runtime.limitations.append("Completion lacks matching successful evidence.")
+                break
+            if decision.decision == "blocked" or (decision.decision == "recoverable_problem" and decision.correction_possible is False):
+                task.status = RuntimeTaskStatus.BLOCKED
+                runtime.limitations.append(decision.blocking_reason or decision.problem or "Blocked")
+                break
+            if decision.tool_calls and getattr(payload,"operations_covered",False):
+                emit(Event.TOOL_REJECTED, code="operations_already_covered")
+                runtime.limitations.append("Worker requested extra tools after required operations succeeded.")
+                break
+            stop = False
+            for call in decision.tool_calls:
+                if not active():
+                    stop = True
+                    break
+                invocation = ToolInvocation(mission_id=mid, task_id=task.task_id, agent_role=role,
+                                            tool_id=call.tool_id, arguments=call.arguments)
+                ids = dict(tool_id=call.tool_id, invocation_id=invocation.invocation_id)
+                runtime.proposed_tool_calls.append(call.model_dump(mode="json"))
+                emit(Event.TOOL_PROPOSED, **ids)
+                result = self.tool_executor.execute(invocation, notify=lambda kind: emit(Event(kind), **ids))
+                runtime.tool_results.append(result.model_dump(mode="json"))
+                ids["result_id"] = result.result_id
+                emit(Event("tool_"+{"succeeded":"completed","rejected":"rejected","failed":"failed"}[result.metadata.status.value]), **ids)
+                for artifact in result.artifacts:
+                    emit(Event.ARTIFACT_GENERATED, artifact_id=artifact.artifact_id, **ids)
+                observations.append(self.tool_executor.observation(result))
+                emit(Event.OBSERVATION_CREATED, **ids)
+                if result.error:
+                    code = result.error.code
+                    if "budget" in code:
+                        emit(Event.BUDGET_EXHAUSTED, code=code)
+                    stop = code not in {"invalid_arguments","invalid_file_reference","tool_execution_failed"}
+                    if stop:
+                        runtime.limitations.append(code)
+                    break
+            if not active() or stop:
+                break
+            emit(Event.WORKER_CONTINUED)
+        if task.status == RuntimeTaskStatus.RUNNING:
+            task.status = (RuntimeTaskStatus.CANCELLED if runtime.cancellation.requested else
+                           RuntimeTaskStatus.FAILED if runtime.failure else RuntimeTaskStatus.AWAITING_TOOL)
+        task.completed_at = datetime.now(timezone.utc)
+        task.duration_seconds = (task.completed_at-task.started_at).total_seconds()
+        task.output = {"interpretation":interpretation, "results":task.evidence_references, "status":task.status.value}
+        if findings:
+            task.output["structured_summary"] = {"findings": findings}
+        runtime.outputs[task.task_id] = task.output
+        emit(Event.TASK_COMPLETED if task.status == RuntimeTaskStatus.COMPLETED else
+             Event.TASK_FAILED if task.status == RuntimeTaskStatus.FAILED else Event.TASK_BLOCKED)
         return self._state(runtime)
 
     def review(self, state: GraphState) -> GraphState:
@@ -168,10 +362,17 @@ class OrchestrationNodes:
         transition_mission(runtime, MissionStatus.REVIEWING)
         runtime.event(MissionEventType.REVIEW_STARTED, "Critic review started.")
         candidate = {"tasks": runtime.outputs, "limitations": runtime.limitations}
+        summaries = self.context.validated_research(runtime)
+        candidate_text = str(candidate)
+        if summaries and len(summaries) == len(runtime.tasks):
+            # Typed findings already travel in validated_research. Review the
+            # rendered deliverable without embedding a Python repr inside JSON.
+            candidate_text = " ".join(s.rendered_summary for s in summaries)
+        requested = runtime.definition.input.requested_deliverables + [s.requirement for s in summaries]
         supplied_evidence = runtime.definition.input.evidence + [EvidenceReference(source_id=item.source_id, excerpt=item.content) for item in runtime.definition.input.source_excerpts]
-        result=self._invoke(runtime, AgentRole.CRITIC, CriticInput(mission_objective=runtime.definition.input.objective, task_requirements=runtime.definition.input.requested_deliverables, expected_deliverables=runtime.definition.input.requested_deliverables, candidate_output=str(candidate), evidence=supplied_evidence, tool_results=runtime.definition.input.trusted_tool_results, quality_criteria=["Do not claim unexecuted tools or unsupported evidence."]))
+        result=self._invoke(runtime, AgentRole.CRITIC, CriticInput(validated_research=summaries, mission_objective=runtime.definition.input.objective, task_requirements=requested, expected_deliverables=requested, candidate_output=candidate_text, evidence=supplied_evidence, tool_results=self.context.results(runtime), quality_criteria=["Do not claim unexecuted tools or unsupported evidence."]))
         if result and result.output: runtime.critic=result.output.model_dump(mode="json"); runtime.event(MissionEventType.REVIEW_COMPLETED, "Critic review completed.")
-        elif runtime.failure is None: runtime.fail("review_failed", "Critic review failed.")
+        elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("review_failed", "Critic review failed.")
         return self._state(runtime)
 
     def verify(self, state: GraphState) -> GraphState:
@@ -188,10 +389,11 @@ class OrchestrationNodes:
             runtime.limitations.append("Supplied evidence contains unresolved contradictory revenue values.")
         supplied_evidence = runtime.definition.input.evidence + [EvidenceReference(source_id=item.source_id, excerpt=item.content) for item in runtime.definition.input.source_excerpts]
         candidate_deliverables = [task.definition.expected_output for task in runtime.tasks.values() if task.status == RuntimeTaskStatus.COMPLETED]
+        candidate_deliverables.extend(s.rendered_summary for s in self.context.validated_research(runtime))
         research_summaries = [str(output.get("research_summary", "")) for output in runtime.outputs.values() if output.get("research_summary")]
-        result=self._invoke(runtime, AgentRole.VERIFIER, VerificationInput(mission_objective=runtime.definition.input.objective, success_criteria=runtime.definition.input.success_criteria.required_deliverables, candidate_findings=runtime.research_findings + research_summaries, candidate_deliverables=candidate_deliverables, evidence=supplied_evidence, tool_results=runtime.definition.input.trusted_tool_results, deterministic_checks=checks, critic_feedback=runtime.critic))
+        result=self._invoke(runtime, AgentRole.VERIFIER, VerificationInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, success_criteria=runtime.definition.input.success_criteria.required_deliverables, candidate_findings=runtime.research_findings + research_summaries, candidate_deliverables=candidate_deliverables, evidence=supplied_evidence, tool_results=self.context.results(runtime), deterministic_checks=checks, critic_feedback=runtime.critic))
         if result and result.output: runtime.verification=result.output.model_dump(mode="json"); runtime.event(MissionEventType.VERIFICATION_COMPLETED, "Verification completed.")
-        elif runtime.failure is None: runtime.fail("verification_failed", "Verification failed.")
+        elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("verification_failed", "Verification failed.")
         return self._state(runtime)
 
     def report(self, state: GraphState) -> GraphState:
@@ -201,22 +403,61 @@ class OrchestrationNodes:
         runtime.event(MissionEventType.REPORTING_STARTED, "Reporting started.")
         verification=VerificationOutput.model_validate(runtime.verification) if runtime.verification else None
         if verification is None: runtime.fail("verification_missing", "No verification output is available."); return self._state(runtime)
-        result=self._invoke(runtime, AgentRole.REPORTER, ReportingInput(mission_objective=runtime.definition.input.objective, research_findings=runtime.research_findings, execution_results=runtime.definition.input.trusted_tool_results, critic_feedback=runtime.critic, verification_results=verification, source_references=[item.source_id for item in runtime.definition.input.source_excerpts]+[item.source_id for item in runtime.definition.input.evidence], constraints=runtime.definition.input.constraints))
-        if result and result.output: runtime.report=result.output.model_dump(mode="json"); runtime.event(MissionEventType.REPORTING_COMPLETED, "Reporting completed.")
-        elif runtime.failure is None: runtime.fail("reporting_failed", "Reporting failed.")
+        result=self._invoke(runtime, AgentRole.REPORTER, ReportingInput(validated_research=self.context.validated_research(runtime), mission_objective=runtime.definition.input.objective, research_findings=runtime.research_findings, execution_results=self.context.results(runtime), critic_feedback=runtime.critic, verification_results=verification, artifact_references=[a["artifact_id"] for r in runtime.tool_results for a in r["artifacts"]], source_references=runtime.input_file_ids+[r.output_reference for r in self.context.results(runtime) if r.trusted and r.output_reference]+[item.source_id for item in runtime.definition.input.source_excerpts]+[item.source_id for item in runtime.definition.input.evidence], constraints=runtime.definition.input.constraints))
+        if result and result.output:
+            runtime.report = result.output.model_dump(mode="json")
+            summaries = self.context.validated_research(runtime)
+            if summaries:
+                runtime.report["validated_research"] = [s.model_dump(mode="json") for s in summaries]
+            runtime.event(MissionEventType.REPORTING_COMPLETED, "Reporting completed.")
+        elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("reporting_failed", "Reporting failed.")
         return self._state(runtime)
 
     def finalize(self, state: GraphState) -> GraphState:
         runtime=state["runtime"]
-        if runtime.status == MissionStatus.FAILED: return self._state(runtime)
+        if runtime.status in {MissionStatus.FAILED, MissionStatus.CANCELLED}: return self._state(runtime)
         if runtime.cancellation.requested: self._cancel(runtime); return self._state(runtime)
         statuses={task.status for task in runtime.tasks.values()}
         verdict=(runtime.verification or {}).get("verdict")
         mandatory_not_passed = any(check.get("mandatory", True) and check.get("status") != CheckStatus.PASSED.value for check in (runtime.verification or {}).get("checks", []))
         critical_review_issue = any(issue.get("severity") == "critical" for issue in (runtime.critic or {}).get("issues", []))
+        review = runtime.critic or {}
+        report = runtime.report or {}
+        revision = review.get("verdict") == "revision_required" or bool(review.get("missing_requirements"))
+        incomplete = report.get("completion_status","").lower() in {
+            "revision_required", "in_progress", "incomplete", "failed", "blocked", "partially_completed"}
+        issues = review.get("issues", [])
+        if (revision and issues and all(i["severity"]=="low" and i["category"].lower() in
+                {"formatting","presentation","typography"} for i in issues)
+                and not review.get("missing_requirements") and verdict=="passed"
+                and not mandatory_not_passed and not (runtime.verification or {}).get("unverified_claims")):
+            runtime.limitations.extend(i["description"] for i in issues)
+            revision = False
+        conditions = dict(task_states=sorted(s.value for s in statuses), verification=verdict,
+                          mandatory_check_unresolved=mandatory_not_passed, critical_issue=critical_review_issue,
+                          revision_required=revision, report_incomplete=incomplete,
+                          unsupported=(runtime.plan or {}).get("unsupported_requirements", []))
         if RuntimeTaskStatus.AWAITING_TOOL in statuses: runtime.status=MissionStatus.AWAITING_TOOLS
-        elif RuntimeTaskStatus.FAILED in statuses or RuntimeTaskStatus.BLOCKED in statuses or mandatory_not_passed or critical_review_issue or verdict != VerificationVerdict.PASSED.value: runtime.status=MissionStatus.PARTIALLY_COMPLETED
-        else: runtime.status=MissionStatus.COMPLETED
+        elif revision or incomplete or statuses != {RuntimeTaskStatus.COMPLETED} or (runtime.plan or {}).get("unsupported_requirements") or RuntimeTaskStatus.FAILED in statuses or RuntimeTaskStatus.BLOCKED in statuses or mandatory_not_passed or critical_review_issue or verdict != VerificationVerdict.PASSED.value: runtime.status=MissionStatus.PARTIALLY_COMPLETED
+        request = runtime.definition.input
+        partial = runtime.status == MissionStatus.PARTIALLY_COMPLETED
+        if runtime.status == MissionStatus.REPORTING or (partial and statuses == {RuntimeTaskStatus.COMPLETED}
+                and (report.get("validated_research") or any(r["metadata"]["tool_id"]=="group_data" for r in runtime.tool_results))):
+            if request.pdf_report or request.comparison_chart:
+                from app.orchestration.delivery import deliver
+                try:
+                    deliver(runtime, self.tool_executor, partial=partial)
+                except Exception:
+                    if runtime.cancellation.requested:
+                        self._cancel(runtime)
+                    else:
+                        runtime.fail("delivery_failed","Requested report or chart could not be validated.")
+                    return self._state(runtime)
+            if runtime.cancellation.requested:
+                self._cancel(runtime)
+                return self._state(runtime)
+            if not partial:
+                runtime.status=MissionStatus.COMPLETED
         event=MissionEventType.MISSION_COMPLETED if runtime.status==MissionStatus.COMPLETED else MissionEventType.MISSION_FINALIZED
-        runtime.event(event, f"Mission finalized as {runtime.status.value}.")
+        runtime.event(event, f"Mission finalized as {runtime.status.value}.", metadata=conditions)
         return self._state(runtime)

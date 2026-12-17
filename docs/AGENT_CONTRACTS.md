@@ -16,3 +16,17 @@ Metadata records ID, role, request/mission/task IDs, requested and provider mode
 - **Reporting:** `ReportingInput → ReportingOutput`; source/artifact references must be supplied and inconclusive verification must remain visible.
 
 The detailed Pydantic models are in `app/schemas/{agents,tasks,evidence,verification}.py`.
+
+## Phase 4.2
+
+WorkerDecision supports request_tools, complete_task, recoverable_problem and blocked. TaskDefinition.operations optionally binds tool IDs to argument subsets. Local file planning defers argument discovery to workers. The application validates proposals against the registry and accepted task before changing task status.
+
+PageCitation binds an extractive finding to a source_id, result_id and page. The guard requires the normalized quote on that exact page, checks dispatcher ownership and renders the accepted citations. This checks provenance only. Existing inline citation contracts remain supported.
+
+## PDF acceptance update
+
+GovernanceInput carries validated_research with task identity, requirement, status, rendered text, limitations and validated PageCitation entries. The report retains these separately from model-authored prose. The local completion schema requires a nonempty citation array for fully read single-source PDF research.
+
+## Latest PDF verification, December 17
+
+For completed cited research, Critic receives the rendered text directly and typed findings separately. PDF tool summaries strip outer whitespace around extracted text. Dispatcher records retain original text.

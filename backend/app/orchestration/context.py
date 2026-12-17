@@ -1,13 +1,31 @@
 """Role-scoped context construction; no unbounded transcript forwarding."""
 from __future__ import annotations
-from app.schemas.evidence import EvidenceReference
-from app.schemas.tasks import ExecutionInput, ManagerInput, TaskDefinition, ToolDefinition
+from app.schemas.tasks import ExecutionInput, ManagerInput, TaskDefinition, ToolDefinition, ToolExecutionResult
 
 class MissionContextBuilder:
+    def __init__(self, tool_registry=None): self.tool_registry=tool_registry
     def manager_input(self, runtime) -> ManagerInput:
         source_ids = [item.source_id for item in runtime.definition.input.source_excerpts]
         source_ids.extend(item.source_id for item in runtime.definition.input.dataset_metadata)
-        return ManagerInput(user_objective=runtime.definition.input.objective, available_input_files=source_ids, available_agent_roles=self.worker_roles(runtime), available_capabilities=runtime.definition.configuration.available_capabilities, constraints=runtime.definition.input.constraints + ["Phase 3 has no executable tools. Only plan supplied-evidence analysis or tool proposals."], requested_output_formats=runtime.definition.input.requested_deliverables)
+        capabilities=list(runtime.definition.configuration.available_capabilities)
+        mapping = {role.value: [s.tool_id for s in self.tool_registry.for_role(role)]
+                   for role in self.worker_roles(runtime)} if self.tool_registry else {}
+        formats = {item["media_type"] for item in runtime.inputs.values()}
+        objective = runtime.definition.input.objective.lower()
+        if formats == {".pdf"}:
+            # File readers and dataset processors require compatible source formats.
+            readers = {"read_pdf", "inspect_file", "list_input_files"}
+            if len(runtime.inputs) == 1 and "pdf" in objective and not any(
+                    word in objective for word in ("metadata", "page count", "inspect", "list files", "size")):
+                readers = {"read_pdf"}
+            for role, tools in mapping.items():
+                mapping[role] = [name for name in tools if name in readers or
+                                 "file_id" not in self.tool_registry.get(name).input_model.model_fields
+                                 and name != "list_input_files"]
+        for tool in sorted({name for tools in mapping.values() for name in tools}):
+            capabilities.extend([tool, "tool:"+tool])
+        source_ids.extend(runtime.input_file_ids)
+        return ManagerInput(task_limit=1 if runtime.definition.input.pdf_report and len(runtime.inputs)==1 else runtime.definition.configuration.budget.max_tasks, files=list(runtime.inputs.values()), worker_tools=mapping, user_objective=runtime.definition.input.objective, available_input_files=source_ids, available_agent_roles=self.worker_roles(runtime), available_capabilities=capabilities, constraints=runtime.definition.input.constraints + ["CSV, PDF, TXT and Markdown only. No shell, arbitrary files, browsing or OCR. Use exact worker_tools IDs as required_capabilities. For files prefer one comprehensive task per input (executor for datasets, researcher for documents). Include every needed operation, with column and group_by when known. No governance tasks."], requested_output_formats=runtime.definition.input.requested_deliverables)
 
     def worker_roles(self, runtime):
         from app.schemas.agents import AgentRole
@@ -22,12 +40,52 @@ class MissionContextBuilder:
         from app.schemas.evidence import ResearchInput
         source_ids = [item.source_id for item in runtime.definition.input.source_excerpts]
         source_ids.extend(item.source_id for item in runtime.definition.input.dataset_metadata)
+        source_ids.extend(runtime.input_file_ids)
         return ResearchInput(assigned_task=task.description, mission_objective=runtime.definition.input.objective, document_excerpts=runtime.definition.input.source_excerpts, dataset_metadata=runtime.definition.input.dataset_metadata, available_source_ids=source_ids, existing_evidence=runtime.definition.input.evidence, constraints=runtime.definition.input.constraints, available_capabilities=runtime.definition.configuration.available_capabilities)
 
+    def tools(self, role):
+        return [ToolDefinition(tool_id=s.tool_id, description=s.description,
+                allowed_capabilities=[s.permission.value], arguments_schema=s.input_schema)
+                for s in self.tool_registry.for_role(role)]
+
+    @staticmethod
+    def validated_research(runtime):
+        from app.schemas.verification import ResearchSummary
+        return [ResearchSummary(task_id=t.task_id, requirement=t.definition.expected_output,
+                                status=t.status.value, findings=t.output["structured_summary"]["findings"],
+                                rendered_summary=t.output["interpretation"], limitations=runtime.limitations)
+                for t in runtime.tasks.values() if t.status == "completed" and t.output
+                and t.output.get("structured_summary")]
+
+    def results(self, runtime, tasks=None):
+        items = list(runtime.definition.input.trusted_tool_results)
+        for result in runtime.tool_results:
+            meta = result["metadata"]
+            task = runtime.tasks[meta["task_id"]]
+            if tasks is not None and task.task_id not in tasks:
+                continue
+            success = meta["status"] == "succeeded"
+            if success and task.evidence_references and result["result_id"] not in task.evidence_references:
+                continue
+            summary = str(dict(task=task.task_id, status=task.status.value, arguments=meta["validated_arguments"],
+                               artifacts=[a["artifact_id"] for a in result["artifacts"]],
+                               error=result["error"], data=result["data"] if success else {}))
+            if success and meta["tool_id"]=="group_data" and result["data"]["rows"]:
+                column=meta["validated_arguments"]["column"]
+                top=max(result["data"]["rows"],key=lambda row:row[column])
+                summary=f"Highest numeric {column} for {result['data']['operation']}: {top}. "+summary
+            if success and meta["tool_id"] == "read_pdf":
+                pages = " ".join(f"Page {page['page']}: {page['text'].strip()}"
+                                 for page in result["data"]["pages"])
+                summary = f"{result['data']['source_id']} {pages}"
+            if len(summary)>1800:
+                summary = summary[:1800]+" [partial evidence]"
+            items.append(ToolExecutionResult(tool_id=meta["tool_id"], status=meta["status"],
+                         output_reference=result["result_id"], trusted=success, summary=summary))
+        return items
+
     def execution_input(self, runtime, task: TaskDefinition):
-        declared_tools = [
-            ToolDefinition(tool_id="calculate_revenue_by_product", description="Future Phase 4 calculation tool", allowed_capabilities=["data_analysis"], requires_approval=True),
-            ToolDefinition(tool_id="generate_chart", description="Future Phase 4 chart tool", allowed_capabilities=["chart_generation"], requires_approval=True),
-            ToolDefinition(tool_id="generate_pdf_report", description="Future Phase 4 report tool", allowed_capabilities=["pdf_generation"], requires_approval=True),
-        ]
-        return ExecutionInput(assigned_task=task, mission_objective=runtime.definition.input.objective, available_tools=declared_tools, input_references=list(runtime.outputs), prior_research_findings=runtime.research_findings, existing_tool_results=runtime.definition.input.trusted_tool_results, constraints=runtime.definition.input.constraints + ["These are future Phase 4 declarations only. Do not execute tools; report proposals or unavailable prerequisites only."])
+        from app.schemas.agents import AgentRole
+        declared_tools = self.tools(AgentRole.EXECUTOR) if self.tool_registry else []
+        trusted = self.results(runtime, task.dependencies)
+        return ExecutionInput(assigned_task=task, mission_objective=runtime.definition.input.objective, available_tools=declared_tools, input_references=runtime.input_file_ids, prior_research_findings=runtime.research_findings, existing_tool_results=trusted, constraints=runtime.definition.input.constraints + ["Propose only listed tools and opaque registered input identifiers."])

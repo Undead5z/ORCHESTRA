@@ -23,6 +23,26 @@ class ManagerAgent(BaseAgent[ManagerInput, ManagerOutput]):
     model_setting_name = "manager_model"
     max_tokens_setting_name = "manager_max_output_tokens"
 
+    def response_contract(self, payload):
+        if self.settings.llm_provider != "ollama" or not payload.files:
+            return ManagerOutput
+
+        class FilePlan(ManagerOutput):
+            @classmethod
+            def model_json_schema(cls, **kwargs):
+                schema = super().model_json_schema(**kwargs)
+                schema["properties"]["planned_tasks"]["maxItems"] = payload.task_limit
+                task = schema["$defs"]["TaskDefinition"]
+                tools = sorted({name for ids in payload.worker_tools.values() for name in ids})
+                task["properties"]["required_capabilities"]["items"]["enum"] = tools
+                # Defer argument discovery to workers when planning from file metadata.
+                task["properties"].pop("operations")
+                task["additionalProperties"] = False
+                schema["$defs"]["AgentRole"]["enum"] = list(payload.worker_tools)
+                return schema
+
+        return FilePlan
+
     def validate_output(self, output: ManagerOutput, payload: ManagerInput) -> None:
         tasks = output.planned_tasks
         if len(tasks) > self.settings.max_plan_tasks:
@@ -42,6 +62,16 @@ class ManagerAgent(BaseAgent[ManagerInput, ManagerOutput]):
                 raise AgentExecutionException("invalid_plan", "Plan references a missing dependency.")
             if allowed_capabilities and any(capability not in allowed_capabilities for capability in task.required_capabilities):
                 raise AgentExecutionException("invalid_plan", "Plan requests an unavailable capability.")
+            if payload.worker_tools:
+                permitted = set(payload.worker_tools.get(task.assigned_agent.value, []))
+                operations = {op.tool_id for op in task.operations}
+                operations.update(cap.removeprefix("tool:") for cap in task.required_capabilities
+                                  if cap not in {"supplied_evidence_analysis","tool_proposal"})
+                if not operations <= permitted:
+                    raise AgentExecutionException("invalid_plan", "Tool unavailable for assigned role.")
+                if any("file_id" in op.arguments and op.arguments["file_id"] not in payload.available_input_files
+                       for op in task.operations):
+                    raise AgentExecutionException("invalid_plan", "Unregistered operation input.")
         graph = {task.task_id: set(task.dependencies) for task in tasks}
         visiting: set[str] = set()
         visited: set[str] = set()

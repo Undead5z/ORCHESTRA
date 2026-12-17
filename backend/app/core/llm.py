@@ -1,6 +1,7 @@
 """OpenRouter transport and strict, diagnostic-safe structured response handling."""
 
 from __future__ import annotations
+from contextvars import ContextVar
 
 import json
 import logging
@@ -113,6 +114,10 @@ class StructuredLLMResponse(Generic[T]):
     duration_seconds: float
 
 
+# Local to the active graph invocation, including retries and corrections.
+request_meter = ContextVar("request_meter", default=None)
+
+
 class LLMClient:
     """Synchronous OpenAI-compatible client with bounded transport and JSON retries."""
 
@@ -134,6 +139,8 @@ class LLMClient:
     def _consume_request_budget(self) -> None:
         if self._request_budget is not None and self._requests_made >= self._request_budget:
             raise LLMRequestBudgetError("Configured live generation request budget is exhausted.")
+        if meter := request_meter.get():
+            meter.start()
         self._requests_made += 1
 
     @property
@@ -185,6 +192,7 @@ class LLMClient:
                     max_tokens=max_output_tokens or self.settings.llm_max_output_tokens,
                     response_format=response_format,
                 )
+                if meter := request_meter.get(): meter.record(raw)
                 response = self._parse_provider_response(raw)
                 self._verified = True
                 return response
@@ -270,6 +278,7 @@ class LLMClient:
                     max_tokens=max_output_tokens or self.settings.llm_max_output_tokens,
                     response_format=response_format,
                 )
+                if meter := request_meter.get(): meter.record(raw)
                 diagnostic = LLMDiagnostic(
                     requested_model=model, actual_model=raw.actual_model, finish_reason=raw.finish_reason,
                     prompt_tokens=raw.prompt_tokens, completion_tokens=raw.completion_tokens,
@@ -336,6 +345,7 @@ class LLMClient:
         response_format = self._structured_response_format(response_model, schema)
         for correction in range(maximum_corrections + 1):
             try:
+                if meter := request_meter.get(): meter.correcting = bool(correction)
                 response = self.complete(
                     system_message=system_message,
                     user_message=prompt,

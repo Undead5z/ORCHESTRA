@@ -45,6 +45,11 @@ storage/missions/*
 storage/logs/*
 !storage/logs/.gitkeep
 
+# Local inference weights
+*.gguf
+*.safetensors
+.ollama/
+
 # Editor and system files
 .vscode/
 .idea/

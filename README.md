@@ -1,37 +1,65 @@
 # ORCHESTRA
 
-ORCHESTRA is being built as an autonomous multi-agent digital workforce. It supports a provider-selected LLM foundation (local Ollama by default, OpenRouter retained as an explicit optional provider) and six typed agent families. Orchestration, real tools, mission execution, and dashboard workflows are still not implemented.
+ORCHESTRA is a local multi-agent digital workforce for analyzing files and producing evidence-backed reports. It supports a provider-selected LLM foundation (local Ollama by default, OpenRouter retained as an explicit optional provider) and six typed agent families. Mission Control connects six agents to 18 approved tools through a single local LangGraph runner. See [Local demo](docs/LOCAL_DEMO.md) for the workflow and verification limits.
 
-## Current status
+![Landing page](docs/screenshots/landing.jpg)
+
+## Problem and objectives
+
+A fluent answer can hide arithmetic errors or missing sources. The project makes planning, execution and review visible. Its goals are to scope operations to supplied files, trace conclusions to evidence and distinguish measured results from model opinions.
+
+## Features and technology stack
 
 Implemented:
-- React + TypeScript + Vite frontend with Tailwind CSS v4, shadcn/ui configuration, Lucide, React Router, ESLint, and a minimal connectivity page.
+- React + TypeScript + Vite frontend with Tailwind CSS v4, shadcn/ui configuration, Lucide, React Router, ESLint, and eight responsive pages and a dark/light application shell.
 - FastAPI backend with typed Pydantic Settings, CORS, structured logging, lifespan initialization, OpenAPI, health routes, and storage directories.
 - A reusable provider-neutral LLM client: native Ollama `/api/chat` integration, retained OpenRouter path, typed structured-output validation, bounded retry, and credential-safe errors.
 - Six independently callable agents plus a bounded in-memory LangGraph MissionService with validated planning, sequential dependency scheduling, lifecycle routing, events, budgets, cancellation, review, verification, and reporting.
 - Unit tests that mock provider calls only, plus real opt-in LLM and agent verification scripts.
 - Local Ollama `qwen2.5:7b` compatibility and all six agent families verified on 2026-12-16; see `docs/PHASE_02_VERIFICATION.md`.
 
-Not implemented: LangGraph orchestration, multi-agent delegation, real tools, database models/migrations, mission workers, memory, approvals, document processing, or final frontend design.
+History and artifact registrations last for one backend session. Only one mission runs at a time. Partial results require review.
 
-## Proposed agent architecture
+## Agent architecture
 
-| Agent | Planned responsibility |
+| Agent | Responsibility |
 | --- | --- |
 | Manager | Plans objectives and delegates work |
-| Research | Collects and synthesizes evidence |
-| Execution | Carries out approved tool actions |
+| Researcher | Collects and synthesizes evidence |
+| Executor | Carries out approved tool actions |
 | Critic | Challenges quality and identifies defects |
-| Verification | Independently validates outcomes |
-| Reporting | Produces clear mission results |
+| Verifier | Independently validates outcomes |
+| Reporter | Produces clear mission results |
 
 See `docs/SYSTEM_ARCHITECTURE.md` for boundaries and `docs/IMPLEMENTATION_PLAN.md` for the roadmap.
+
+## System architecture
+
+```mermaid
+flowchart TD
+  UI[React Mission Control] -->|JSON and raw uploads| API[FastAPI]
+  API --> Runner[Single background runner]
+  Runner --> Graph[LangGraph mission service]
+  Graph --> Manager
+  Manager --> Workers[Researcher or Executor]
+  Workers -->|Proposals| Gate[Permission and budget checks]
+  Gate --> Tools[18 deterministic tools]
+  Tools -->|Observations| Workers
+  Workers --> Critic --> Verifier --> Reporter
+  Reporter --> Delivery[Application delivery checks]
+  Delivery --> Gate
+  Tools --> Files[Mission workspace]
+  Graph --> State[In-memory tasks and events]
+  API -->|Poll| State
+  API -->|Authorized downloads| Files
+  Graph -->|Agent calls through LLMClient| Ollama[Local qwen2.5:7b]
+```
 
 ## Prerequisites
 
 - Node.js 20+ (Node 26.13.1 was used for Phase 1 verification)
 - Python 3.11+ (Python 3.11.9 is used because Python 3.12 was not installed; all selected dependencies support it)
-- [Ollama](https://ollama.com/) with a pulled local model (default `qwen2.5:7b`), or an [OpenRouter](https://openrouter.ai/) API key when explicitly selecting OpenRouter
+- [Ollama](https://ollama.com/) with a pulled local model (default `qwen2.5:7b`). The local mission runner requires Ollama.
 
 ## Installation
 
@@ -59,26 +87,41 @@ npm install
 
 ## Run locally
 
-Start the backend from `backend/`:
+With dependencies installed, start Ollama and double-click **start.cmd** in the repository root. It checks model availability and starts missing servers in separate terminals. Open http://localhost:5173. Close each server with Ctrl+C.
+
+For manual startup, start the backend from `backend/`:
 
 ```powershell
 Set-Location backend
-.venv/Scripts/python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.venv/Scripts/python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open Swagger at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Start the frontend in another terminal:
 
 ```powershell
 Set-Location frontend
-npm run dev
+npm.cmd run dev -- --host localhost --port 5173
 ```
+
+Open [ORCHESTRA](http://localhost:5173). Set `VITE_API_URL=http://127.0.0.1:8000` in `frontend/.env` for the default API. Check Settings, choose a CSV or PDF template in Mission Control, attach your file and start. Follow the tasks and timeline, then open Results for evidence and authorized downloads. Starting a mission uses local generation. Health checks and template selection do not.
 
 ## API
 
 - `GET /api/health` — application health only; never contacts an AI provider.
 - `GET /api/health/llm` — reports active `provider`, `model`, and selected-provider readiness. For Ollama it performs only a bounded local tag check; it never generates text.
 
-## Provider verification
+## Presentation examples
+
+- With [sales_demo.csv](demo/sales_demo.csv), ask "Calculate total revenue and revenue by product. Which product leads?" Choose comparison chart and PDF.
+- With [research_demo.pdf](demo/research_demo.pdf), ask "Summarize delivery counts for both teams with source and page citations." Choose PDF only.
+
+[Mission workspace](docs/screenshots/workspace.jpg) · [Results](docs/screenshots/results.jpg) · [Chart preview](docs/screenshots/preview.jpg) · [Evidence report](docs/screenshots/report-1.png)
+
+## Known limitations and future enhancements
+
+The live CSV run received partial review despite independently correct revenue calculations. Read the [verification record](docs/FINAL_VERIFICATION.md) before presenting. The application trusts a single local user. It cannot browse the internet, execute arbitrary commands or recover history after restart. Future work could add durable history, authentication, multi-user isolation and stronger independent review.
+
+## Optional provider verification
 
 To perform an explicit one-request check for the selected provider, run:
 
@@ -103,7 +146,7 @@ npm run build
 ## Repository layout
 
 - `backend/` — API, centralized configuration, LLM client, six agents, typed schemas, tests, and scripts.
-- `frontend/` — Vite application and temporary startup page.
+- `frontend/` — Vite application and Mission Control.
 - `storage/` — ignored runtime locations for uploads, artifacts, missions, and logs.
 - `docs/` — architecture, stack, plan, and Phase 1 verification notes.
 
