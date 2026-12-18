@@ -1,6 +1,26 @@
 import { useId, useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Sun, Moon, Play } from "lucide-react";
+import {
+  ChevronRight,
+  Target,
+  Network,
+  Search,
+  ScanEye,
+  ShieldCheck,
+  FileText,
+  Flag,
+  Terminal,
+  ChartColumn,
+  Atom,
+  Code,
+  Server,
+  Cpu,
+  Brain,
+  ArrowRight,
+  Sun,
+  Moon,
+  Play,
+} from "lucide-react";
 import { roles } from "./roles";
 import { Brand } from "./App";
 export function Theme() {
@@ -142,6 +162,7 @@ export function NetworkArt({
   );
 }
 export function Landing() {
+  const [agent, pick] = useState(0);
   const [i, set] = useState(0),
     [goal, edit] = useState(""),
     go = useNavigate();
@@ -260,63 +281,126 @@ export function Landing() {
         <section id="agents">
           <div className="eyebrow">Meet the team</div>
           <h2>Six perspectives.</h2>
-          <div className="duo">
-            <NetworkArt selected={i} onSelect={set} />
-            <div>
-              {roles.map(([n, I, d], k) => (
-                <button key={n} aria-pressed={i === k} onClick={() => set(k)}>
+          <div className="showcase">
+            <div className="chooser">
+              {roles.map(([name, I], index) => (
+                <button
+                  key={name}
+                  aria-label={name}
+                  aria-pressed={index === agent}
+                  onClick={() => pick(index)}
+                >
                   <I />
-                  {n}
-                  {i === k && <small>{d}</small>}
+                  {name}
+                  <ChevronRight />
                 </button>
               ))}
+            </div>
+            <div className="exhibit">
+              {roles.map(([name], index) => (
+                <div key={name} aria-hidden={agent !== index}>
+                  <Sculpture i={index} />
+                </div>
+              ))}
+            </div>
+            <div className="biography" aria-live="polite">
+              <small>0{agent + 1} / 06</small>
+              <h3>{roles[agent][0]}</h3>
+              <p>{roles[agent][2]}</p>
+              <strong>
+                {
+                  [
+                    "Task planning · Dependencies",
+                    "PDF extraction · Source citations",
+                    "CSV analysis · Calculations",
+                    "Quality review · Issue detection",
+                    "Evidence checks · Artifact validation",
+                    "Report writing · PDF delivery",
+                  ][agent]
+                }
+              </strong>
             </div>
           </div>
         </section>
         <section id="workflow">
-          <div className="eyebrow">How it works</div>
+          <div className="eyebrow">How it works · Illustration</div>
           <h2>From objective to evidence.</h2>
-          <div className="pathway">
-            {[
-              "Objective",
-              "Manager",
-              "Researcher or Executor",
-              "Critic",
-              "Verifier",
-              "Reporter",
-              "Results",
-            ].map((t) => (
-              <strong key={t}>{t}</strong>
-            ))}
+          <div className="diagram">
+            <p>
+              The Manager selects one or both workers. Tasks run one at a time
+              as dependencies are satisfied. Missing evidence can leave the
+              outcome unresolved.
+            </p>
+            <ol>
+              {(
+                [
+                  [Target, "Objective"],
+                  [Network, "Manager"],
+                  [Search, "Researcher"],
+                  [ScanEye, "Critic"],
+                  [ShieldCheck, "Verifier"],
+                  [FileText, "Reporter"],
+                  [Flag, "Outcome"],
+                ] as const
+              ).map(([Icon, name], j) => (
+                <li key={String(name)}>
+                  <Icon />
+                  {String(name)}
+                  {j === 2 && (
+                    <>
+                      <small>and / or</small>
+                      <Terminal />
+                      Executor
+                    </>
+                  )}
+                </li>
+              ))}
+            </ol>
           </div>
-          <p>
-            The Manager assigns tasks to one or both workers as needed.
-            LangGraph runs eligible tasks in sequence. Missing evidence can
-            leave a mission unresolved.
-          </p>
         </section>
         <section id="capabilities">
           <div className="eyebrow">Practical applications</div>
           <h2>Work with your own files.</h2>
           <div className="grid4">
             {[
-              "Compare product revenue in a CSV",
-              "Trace PDF findings to their pages",
-              "Check rankings against source data",
-              "Build a report from supplied evidence",
-            ].map((t, k) => (
+              [
+                "Dataset analysis",
+                "Compare revenue by product and identify the highest total.",
+                "/new?template=csv",
+              ],
+              [
+                "Document research",
+                "Summarize a PDF with page references for each finding.",
+                "/new?template=pdf",
+              ],
+              [
+                "Evidence verification",
+                "Check grouped totals and rankings against the original CSV.",
+                "/new",
+              ],
+              [
+                "Automated reporting",
+                "Turn findings from a supplied document into a PDF report.",
+                "/new",
+              ],
+            ].map(([title, desc, url], j) => (
               <Link
-                key={t}
-                to={
-                  ["/new?template=csv", "/new?template=pdf", "/agents", "/new"][
-                    k
-                  ]
-                }
-                className="panel"
+                className="panel usecase"
+                key={title}
+                to={url}
+                state={{
+                  goal:
+                    j === 2
+                      ? "Calculate total revenue and revenue by product from the uploaded sales dataset. Identify the highest-revenue product."
+                      : "Summarize the supplied document with source references and generate a PDF report.",
+                }}
               >
-                <Sculpture i={[2, 1, 4, 5][k]} />
-                <h3>{t}</h3>
-                <ArrowRight />
+                <Sculpture i={[2, 1, 4, 5][j]} />
+                <h3>{title}</h3>
+                <p>{desc}</p>
+                <strong>
+                  Start mission setup <ArrowRight />
+                </strong>
               </Link>
             ))}
           </div>
@@ -324,19 +408,62 @@ export function Landing() {
             Explore 18 deterministic tools <ArrowRight />
           </Link>
         </section>
-        <section>
-          <div className="eyebrow">Evidence and verification</div>
-          <h2>Follow the figures.</h2>
-          <p>
-            For supported grouped analyses, ORCHESTRA checks totals and rankings
-            against the original CSV. Inspect tool results, review observations
-            and download validated files.
-          </p>
-          <div className="strip">
-            <strong>React · TypeScript</strong>
-            <strong>FastAPI · LangGraph</strong>
-            <strong>Ollama · Qwen</strong>
+        <section className="figures">
+          <div>
+            <div className="eyebrow">Verified example · sales_demo.csv</div>
+            <h2>Follow the figures.</h2>
+            <p>
+              ORCHESTRA recalculates totals and rankings from the uploaded CSV.
+              Comparing those figures with tool results catches mismatched
+              amounts before publication.
+            </p>
+            <div className="row">
+              <FileText /> PDF report <ChartColumn /> Comparison chart
+            </div>
+            <small>Illustrative deliverables from a previous mission</small>
           </div>
+          <div className="panel">
+            <small>Verified revenue · Example</small>
+            <h3>272,500</h3>
+            {(
+              [
+                ["Laptop", 250000],
+                ["Keyboard", 13500],
+                ["Mouse", 9000],
+              ] as const
+            ).map(([label, value]) => (
+              <div className="sample" key={label}>
+                {label}
+                <div>
+                  <i style={{ width: value / 2500 + "%" }} />
+                </div>
+                <strong>{value.toLocaleString("en-US")}</strong>
+              </div>
+            ))}
+            <div className="row">
+              <ShieldCheck /> Source checked · Group totals matched · Ranking
+              confirmed
+            </div>
+          </div>
+        </section>
+        <section className="stack">
+          <small className="eyebrow">Technology</small>
+          {[
+            "React",
+            "TypeScript",
+            "FastAPI",
+            "LangGraph",
+            "Ollama",
+            "Qwen",
+          ].map((name, j) => {
+            const Icon = [Atom, Code, Server, Network, Cpu, Brain][j];
+            return (
+              <strong key={name}>
+                <Icon />
+                {name}
+              </strong>
+            );
+          })}
         </section>
         <section className="ending">
           <h2>What's your mission?</h2>
@@ -358,6 +485,11 @@ export function Landing() {
             </button>
           </form>
           <div>ORCHESTRA</div>
+          <footer>
+            <a href="#overview">Back to top ↑</a>
+            <a href="#agents">Agents</a>
+            <Link to="/dashboard">Open workspace →</Link>
+          </footer>
         </section>
       </main>
     </div>

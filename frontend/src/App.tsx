@@ -109,9 +109,40 @@ function Lights({ health }: { health: Health }) {
     </div>
   );
 }
+const descriptions: Record<string, string> = {
+  list_input_files: "List the files attached to this mission.",
+  inspect_file: "Check a registered file’s type and size.",
+  read_text: "Read supplied text or Markdown.",
+  read_pdf: "Extract text from PDF pages.",
+  inspect_csv: "Inspect the column names and row count.",
+  check_missing_values: "Count missing cells by column.",
+  clean_dataset: "Apply approved cleaning steps to a dataset.",
+  calculate_statistics: "Compute summary statistics for a numeric column.",
+  group_data: "Aggregate values by one or more columns.",
+  filter_data: "Select rows using a supported condition.",
+  calculate: "Evaluate an approved arithmetic operation.",
+  generate_chart: "Plot values from a dataset.",
+  generate_comparison_chart: "Compare groups in a chart.",
+  generate_pdf_report: "Build a PDF from report sections.",
+  export_csv: "Save a dataset as CSV.",
+  export_json: "Save structured results as JSON.",
+  export_markdown: "Save report text as Markdown.",
+  validate_artifact: "Check an output file’s integrity and format.",
+};
 function Agents() {
+  const [query, search] = useState(""),
+    [role, filter] = useState("");
+
   const [chosen, select] = useState(0);
   const c = useLoad(api.caps);
+  const matches =
+    c.data?.tools.filter(
+      (t) =>
+        (!role || t.roles.includes(role)) &&
+        (t.id + " " + descriptions[t.id])
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    ) ?? [];
   return (
     <>
       <div className="panel flow">
@@ -139,22 +170,48 @@ function Agents() {
           </button>
         ))}
       </div>
-      <p>
+      <div className="panel permissions">
+        <h3>{roles[chosen][0]}</h3>
+        <p>{roles[chosen][2]}</p>
         <strong>{roles[chosen][0]} permissions · </strong>
         {c.data?.tools
           .filter((t) => t.roles.includes(roles[chosen][0].toLowerCase()))
           .map((t) => t.id)
           .join(", ") || (c.data ? "No direct tools" : "Unavailable")}
-      </p>
+      </div>
       <h2>Tool registry</h2>
       <p>
         Roles listed below have permission to use each tool. The application
         controls dispatch.
       </p>
+      <div className="row filters">
+        <input
+          aria-label="Search tools"
+          placeholder="Search tools"
+          type="search"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <select
+          aria-label="Filter roles"
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">All roles</option>
+          {roles.map(([n]) => (
+            <option key={n} value={n.toLowerCase()}>
+              {n}
+            </option>
+          ))}
+        </select>
+        <small>{matches.length} tools</small>
+      </div>
+      {c.data && !matches.length && (
+        <p>No matching tools. Try another role or search.</p>
+      )}
       <Notice {...c} />
       {c.data &&
         Object.entries(
-          c.data.tools.reduce<
+          matches.reduce<
             Record<string, import("./services/api").Caps["tools"]>
           >((groups, t) => {
             const category = (() => {
@@ -187,8 +244,7 @@ function Agents() {
                 <summary>
                   <code>{t.id}</code>
                 </summary>
-                {t.id.replaceAll("_", " ")} · Allowed roles:{" "}
-                {t.roles.join(", ")}
+                {descriptions[t.id]} Allowed roles: {t.roles.join(", ")}
               </details>
             ))}
           </section>
@@ -199,51 +255,88 @@ function Agents() {
 function Status({ health }: { health: Health }) {
   const c = useLoad(api.caps),
     h = health.data;
+  const [refresh, setRefresh] = useState(false);
+  useEffect(() => {
+    if (!refresh) return;
+    const timer = setTimeout(() => setRefresh(false), 1200);
+    return () => clearTimeout(timer);
+  }, [refresh]);
   return (
-    <section className="panel">
+    <>
       <div className="between">
-        <h3>System status · Read only</h3>
+        <p>Local configuration · Read only</p>
         <button
+          disabled={refresh}
           onClick={() => {
+            setRefresh(true);
             health.retry();
             c.retry();
           }}
         >
-          <RefreshCw /> Refresh status
+          <RefreshCw />
+          {refresh ? "Refresh requested" : "Refresh status"}
         </button>
       </div>
-      <div className="line">
-        Switch appearance
-        <Theme />
-      </div>
       <Notice {...health} />
-      {h &&
-        Object.entries({
-          Backend: h.health?.status || "Offline",
-          Version: h.health?.version,
-          Provider: h.llm?.provider,
-          Model: h.llm?.model,
-          Availability: h.llm?.message || "Unavailable",
-          Formats: "CSV, PDF, TXT, MD",
-          Limits:
-            c.data &&
-            c.data.max_files +
-              " files · " +
-              c.data.max_mb +
-              " MB each · " +
-              c.data.total_mb +
-              " MB total",
-        }).map(([k, v]) => (
-          <div className="line" key={k}>
-            {k}
-            <strong>{v || "Unavailable"}</strong>
+      <Notice {...c} />
+      <div className="grid2 preferences">
+        <section className="panel">
+          <h3>System health</h3>
+          <p>
+            Backend · {h?.health?.status || "Unavailable"} {h?.health?.version}
+          </p>
+          <p>{h?.llm?.message || "Model unavailable"}</p>
+        </section>
+        <section className="panel">
+          <h3>Switch appearance</h3>
+          <p>Saved for this browser</p>
+          <div className="row">
+            {["Dark", "Light"].map((label) => (
+              <button
+                key={label}
+                className={"select" + label}
+                onClick={() => {
+                  localStorage.theme = label.toLowerCase();
+                  document.documentElement.classList.toggle(
+                    "light",
+                    label === "Light",
+                  );
+                }}
+              >
+                {label}
+              </button>
+            ))}
           </div>
-        ))}
-      <p>
-        One mission runs at a time. History and download links expire when the
-        backend restarts. Research is limited to supplied sources.
-      </p>
-    </section>
+        </section>
+        <section className="panel">
+          <h3>Active AI model</h3>
+          <p>{h?.llm?.provider || "Unavailable"}</p>
+          <strong>{h?.llm?.model || "Unavailable"}</strong>
+        </section>
+        <section className="panel">
+          <h3>Supported files</h3>
+          <p>CSV datasets, PDF documents, plain text and Markdown</p>
+          <code>.csv · .pdf · .txt · .md</code>
+        </section>
+        <section className="panel">
+          <h3>Runtime limits</h3>
+          <p>One running mission at a time</p>
+          {c.data && (
+            <strong>
+              {c.data.max_files} files · {c.data.max_mb} MB each ·{" "}
+              {c.data.total_mb} MB total
+            </strong>
+          )}
+        </section>
+        <section className="panel">
+          <h3>Application limitations</h3>
+          <p>
+            History and download links expire when the backend restarts.
+            Research is limited to supplied sources.
+          </p>
+        </section>
+      </div>
+    </>
   );
 }
 function Overview({ history = false }: { history?: boolean }) {
@@ -387,6 +480,7 @@ function Overview({ history = false }: { history?: boolean }) {
                     "Tasks done",
                     "Files",
                     "Duration",
+                    "Action",
                   ].map((h) => (
                     <th key={h}>{h}</th>
                   ))}
@@ -404,6 +498,15 @@ function Overview({ history = false }: { history?: boolean }) {
       {!history && (
         <>
           <h3>Mission distribution</h3>
+          <div className="distribution">
+            {states.map((s) => (
+              <i
+                key={s}
+                className={s}
+                style={{ flex: all.filter((m) => m.status === s).length }}
+              />
+            ))}
+          </div>
           <div className="row">
             {states.length
               ? states.map((s) => (
@@ -444,18 +547,25 @@ function Duration({ id }: { id: string }) {
   );
 }
 function MissionRow({ m }: { m: Mission }) {
-  const [show, toggle] = useState(false);
+  const href =
+    "/mission/" + m.mission_id + (active(m.status) ? "" : "/results");
   return (
     <tr>
       <td>
         <Link
           to={"/mission/" + m.mission_id + (active(m.status) ? "" : "/results")}
         >
-          {m.objective}
-          <ChevronRight />
+          <span title={m.objective}>{m.objective}</span>
         </Link>
       </td>
-      <td>{new Date(m.created_at).toLocaleString()}</td>
+      <td>
+        {new Date(m.created_at).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        })}
+      </td>
       <td>
         <Badge s={m.status} />
       </td>
@@ -464,14 +574,11 @@ function MissionRow({ m }: { m: Mission }) {
         {Object.values(m.task_counts).reduce((a, b) => a + b, 0)}
       </td>
       <td>{m.artifact_count}</td>
+      <td>{active(m.status) ? "—" : <Duration id={m.mission_id} />}</td>
       <td>
-        {active(m.status) ? (
-          "—"
-        ) : show ? (
-          <Duration id={m.mission_id} />
-        ) : (
-          <button onClick={() => toggle(true)}>Show</button>
-        )}
+        <Link to={href}>
+          Open <ChevronRight />
+        </Link>
       </td>
     </tr>
   );
@@ -616,7 +723,6 @@ function Shell() {
             <small className="eyebrow">Champagne Intelligence</small>
             <h2>{title}</h2>
           </div>
-          <Lights health={health} />
           <Link className="btn primary" to="/new" aria-label="New mission">
             <Plus />
             <span>New mission</span>

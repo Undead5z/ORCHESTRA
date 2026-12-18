@@ -155,7 +155,7 @@ export function Create() {
           required
           disabled={!!id || !!busy}
           maxLength={6000}
-          rows={5}
+          rows={4}
           placeholder="What should the agents accomplish?"
           value={objective}
           onChange={(e) => edit(e.target.value)}
@@ -660,42 +660,37 @@ function Findings({ r }: { r: Result }) {
         )}
         {warnings.length > 0 && (
           <>
-            <h4>Advisory model observations</h4>
-            {warnings.map((n) => (
-              <p key={n}>{n}</p>
-            ))}
+            <details>
+              <summary>Advisory model observations ({warnings.length})</summary>
+              {warnings.map((n) => (
+                <p key={n}>{n}</p>
+              ))}
+            </details>
           </>
         )}
       </section>
-      <h3>
-        {report?.numbers_checked
-          ? "Verified findings"
-          : "Tool evidence & citations"}
-      </h3>
-      {report?.numbers_checked && (
-        <p>
-          {report.executive_summary} | {report.key_findings.join(" | ")}
-        </p>
-      )}
-      {report?.validated_research
-        ?.flatMap((s) => s.findings)
-        .map((c, i) => (
-          <article key={i} className="panel">
-            {c.finding}
-            <small>
-              Page {c.page} · {c.source_id} · {c.result_id}
-            </small>
-          </article>
-        ))}
-      <div className="grid2">
-        {r.numerical_results.map((n) => (
-          <article className="panel" key={n.result_id}>
-            <h3>{n.tool.replaceAll("_", " ")}</h3>
-            <code>{n.result_id}</code>
-            <Numbers data={n.data} />
-          </article>
-        ))}
-      </div>
+      <details className="citations" open={!report?.numbers_checked}>
+        <summary>Tool evidence & citations</summary>
+        {report?.validated_research
+          ?.flatMap((s) => s.findings)
+          .map((c, i) => (
+            <article key={i} className="panel">
+              {c.finding}
+              <small>
+                Page {c.page} · {c.source_id} · {c.result_id}
+              </small>
+            </article>
+          ))}
+        <div className="grid2">
+          {r.numerical_results.map((n) => (
+            <article className="panel" key={n.result_id}>
+              <h3>{n.tool.replaceAll("_", " ")}</h3>
+              <code>{n.result_id}</code>
+              <Numbers data={n.data} />
+            </article>
+          ))}
+        </div>
+      </details>
       {report && (
         <details open={!report.numbers_checked && r.status === "completed"}>
           <summary>
@@ -720,14 +715,16 @@ function Findings({ r }: { r: Result }) {
       </h3>
       <Notice {...files} />
       {files.data?.length === 0 && <p>No authorized files available.</p>}
-      {files.data?.map((f) => (
-        <FileCard
-          key={f.artifact_id}
-          id={r.mission_id}
-          file={f}
-          partial={r.status === "partially_completed"}
-        />
-      ))}
+      <div className="grid2 downloads">
+        {files.data?.map((f) => (
+          <FileCard
+            key={f.artifact_id}
+            id={r.mission_id}
+            file={f}
+            status={r.status}
+          />
+        ))}
+      </div>
     </>
   );
 }
@@ -782,11 +779,11 @@ function Numbers({ data }: { data: Record<string, unknown> }) {
 function FileCard({
   file: f,
   id,
-  partial,
+  status,
 }: {
   file: Artifact;
   id: string;
-  partial: boolean;
+  status: string;
 }) {
   const blob = useLoad(
     useCallback(() => api.blob(id, f.artifact_id), [id, f.artifact_id]),
@@ -809,7 +806,9 @@ function FileCard({
           <strong>{f.filename}</strong>
           <small>
             {f.media_type} · {size(f.size_bytes)} · Integrity checked ·{" "}
-            {partial ? "Review pending" : "Completed mission"}
+            {status === "completed"
+              ? "Completed mission"
+              : status.replaceAll("_", " ")}
           </small>
         </div>
         {url && (
@@ -841,7 +840,12 @@ function FileCard({
             <iframe title={f.filename} src={url} />
           ) : null)}
       </dialog>
-      <code>{f.source_refs.join(" · ")}</code>
+      {!!f.source_refs.length && (
+        <details>
+          <summary>Source references</summary>
+          <code>{f.source_refs.join(" · ")}</code>
+        </details>
+      )}
     </article>
   );
 }
