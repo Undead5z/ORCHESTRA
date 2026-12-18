@@ -1,3 +1,4 @@
+import { SearchField } from "./Controls";
 import { Sculpture } from "./Studio";
 import { roles } from "./roles";
 import { useLocation } from "react-router-dom";
@@ -512,12 +513,7 @@ function Timeline({ events }: { events: Result["events"] }) {
     <section>
       <div className="between">
         <h3>Mission activity</h3>
-        <input
-          aria-label="Filter events"
-          placeholder="Filter events"
-          value={q}
-          onChange={(e) => filter(e.target.value)}
-        />
+        <SearchField label="Filter events" value={q} change={filter} />
       </div>
       <div
         ref={stream}

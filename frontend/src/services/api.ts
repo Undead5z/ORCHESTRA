@@ -180,6 +180,7 @@ export function useLoad<T>(
 ) {
   const [data, set] = useState<T>(),
     [error, fail] = useState(""),
+    [settled, finish] = useState({ tick: -1, time: 0 }),
     [tick, bump] = useState(0);
   useEffect(() => {
     let dead = false,
@@ -194,6 +195,8 @@ export function useLoad<T>(
       } catch (e) {
         if (dead) return;
         fail(errorText(e));
+      } finally {
+        if (!dead) finish({ tick, time: Date.now() });
       }
       if (interval) timer = window.setTimeout(load, interval);
     }
@@ -203,5 +206,11 @@ export function useLoad<T>(
       clearTimeout(timer);
     };
   }, [fn, interval, stop, tick]);
-  return { data, error, retry: () => bump((x) => x + 1) };
+  return {
+    data,
+    error,
+    pending: settled.tick !== tick,
+    checkedAt: settled.time,
+    retry: () => bump((x) => x + 1),
+  };
 }

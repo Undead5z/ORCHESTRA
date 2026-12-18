@@ -1,15 +1,11 @@
+import { Process } from "./Process";
 import { useId, useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ChevronRight,
-  Target,
   Network,
-  Search,
-  ScanEye,
   ShieldCheck,
   FileText,
-  Flag,
-  Terminal,
   ChartColumn,
   Atom,
   Code,
@@ -182,12 +178,7 @@ export function Landing() {
     <div className="landing">
       <header>
         <Brand />
-        <nav>
-          <a href="#overview">Overview</a>
-          <a href="#workflow">How it works</a>
-          <a href="#agents">Agents</a>
-          <a href="#capabilities">Capabilities</a>
-        </nav>
+        <SectionLinks />
         <Theme />
         <Link className="btn" to="/dashboard">
           Open workspace <ArrowRight />
@@ -325,38 +316,7 @@ export function Landing() {
         <section id="workflow">
           <div className="eyebrow">How it works · Illustration</div>
           <h2>From objective to evidence.</h2>
-          <div className="diagram">
-            <p>
-              The Manager selects one or both workers. Tasks run one at a time
-              as dependencies are satisfied. Missing evidence can leave the
-              outcome unresolved.
-            </p>
-            <ol>
-              {(
-                [
-                  [Target, "Objective"],
-                  [Network, "Manager"],
-                  [Search, "Researcher"],
-                  [ScanEye, "Critic"],
-                  [ShieldCheck, "Verifier"],
-                  [FileText, "Reporter"],
-                  [Flag, "Outcome"],
-                ] as const
-              ).map(([Icon, name], j) => (
-                <li key={String(name)}>
-                  <Icon />
-                  {String(name)}
-                  {j === 2 && (
-                    <>
-                      <small>and / or</small>
-                      <Terminal />
-                      Executor
-                    </>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </div>
+          <Process />
         </section>
         <section id="capabilities">
           <div className="eyebrow">Practical applications</div>
@@ -493,5 +453,55 @@ export function Landing() {
         </section>
       </main>
     </div>
+  );
+}
+
+const links = [
+  ["overview", "Overview"],
+  ["agents", "Agents"],
+  ["workflow", "How it works"],
+  ["capabilities", "Capabilities"],
+];
+function SectionLinks() {
+  const [active, set] = useState("overview");
+  useEffect(() => {
+    const header = document.querySelector(".landing header")!;
+    const sections = links.map(([id]) => document.getElementById(id)!);
+    function update() {
+      const offset = header.getBoundingClientRect().bottom + 20;
+      set(
+        sections.filter((el) => el.getBoundingClientRect().top <= offset).at(-1)
+          ?.id || "overview",
+      );
+    }
+    const resize = new ResizeObserver(() => {
+      header.parentElement?.style.setProperty(
+        "--anchor-offset",
+        header.getBoundingClientRect().height + 6 + "px",
+      );
+      update();
+    });
+    resize.observe(header);
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, []);
+  return (
+    <nav aria-label="Landing sections">
+      {links.map(([id, name]) => (
+        <a
+          key={id}
+          href={"#" + id}
+          aria-current={id === active ? "location" : undefined}
+        >
+          {name}
+        </a>
+      ))}
+    </nav>
   );
 }

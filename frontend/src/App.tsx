@@ -1,3 +1,5 @@
+import { Process } from "./Process";
+import { SearchField, Choice } from "./Controls";
 import { Landing, Theme, Sculpture } from "./Studio";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -28,7 +30,8 @@ import {
   CheckCircle,
   Clock,
   AlertCircle,
-  Workflow,
+  Info,
+  Check,
 } from "lucide-react";
 import { api, useLoad, active, type Mission } from "@/services/api";
 import { Create, Workspace } from "./Mission";
@@ -83,7 +86,7 @@ function Lights({ health }: { health: Health }) {
                     i
                       ? health.data.llm?.provider === "ollama" &&
                         health.data.llm.configured
-                      : health.data.health
+                      : health.data.health?.status === "healthy"
                   )
                 ? "Connected"
                 : "Unavailable"
@@ -97,7 +100,7 @@ function Lights({ health }: { health: Health }) {
                       i
                         ? health.data.llm?.provider === "ollama" &&
                           health.data.llm.configured
-                        : health.data.health
+                        : health.data.health?.status === "healthy"
                     )
                   ? "ok"
                   : "bad"
@@ -129,15 +132,40 @@ const descriptions: Record<string, string> = {
   export_markdown: "Save report text as Markdown.",
   validate_artifact: "Check an output file’s integrity and format.",
 };
+function toolGroup(t: { id: string; category: string }) {
+  if (["list_input_files", "inspect_file"].includes(t.id))
+    return "File inspection";
+  if (t.id.startsWith("export_")) return "Data exports";
+  if (t.id === "validate_artifact") return "Artifact validation";
+  if (["group_data", "calculate_statistics"].includes(t.id))
+    return "Numerical calculations";
+  return (
+    (
+      {
+        document: "Documents & text",
+        dataset: "Dataset processing",
+        math: "Numerical calculations",
+        visualization: "Visualization",
+        artifact: "Report generation",
+      } as Record<string, string>
+    )[t.category] || t.category
+  );
+}
 function Agents() {
   const [query, search] = useState(""),
     [role, filter] = useState("");
 
+  const [category, group] = useState("");
   const [chosen, select] = useState(0);
   const c = useLoad(api.caps);
+  const [name, Icon, description] = roles[chosen];
+  const permissions = c.data?.tools.filter((t) =>
+    t.roles.includes(name.toLowerCase()),
+  );
   const matches =
     c.data?.tools.filter(
       (t) =>
+        (!category || toolGroup(t) === category) &&
         (!role || t.roles.includes(role)) &&
         (t.id + " " + descriptions[t.id])
           .toLowerCase()
@@ -145,14 +173,7 @@ function Agents() {
     ) ?? [];
   return (
     <>
-      <div className="panel flow">
-        <Workflow />
-        Manager → Researcher or Executor → Critic → Verifier → Reporter
-      </div>
-      <p>
-        LangGraph schedules eligible tasks sequentially. Each worker receives
-        the results of its approved operations.
-      </p>
+      <Process compact />
       <div className="profiles">
         {roles.map(([name, I, desc], i) => (
           <button
@@ -170,40 +191,66 @@ function Agents() {
           </button>
         ))}
       </div>
-      <div className="panel permissions">
-        <h3>{roles[chosen][0]}</h3>
-        <p>{roles[chosen][2]}</p>
-        <strong>{roles[chosen][0]} permissions · </strong>
-        {c.data?.tools
-          .filter((t) => t.roles.includes(roles[chosen][0].toLowerCase()))
-          .map((t) => t.id)
-          .join(", ") || (c.data ? "No direct tools" : "Unavailable")}
+      <div className="panel permissions" key={name} aria-live="polite">
+        <div>
+          <h3>
+            <Icon />
+            {name}
+          </h3>
+          <p>{description}</p>
+        </div>
+        <div>
+          <strong>Tool permissions</strong>
+          <div className="permissionsList">
+            {permissions?.length
+              ? permissions.map((t) => (
+                  <code key={t.id} title={descriptions[t.id]}>
+                    {t.id}
+                  </code>
+                ))
+              : permissions
+                ? "No direct tools"
+                : "Unavailable"}
+          </div>
+        </div>
       </div>
-      <h2>Tool registry</h2>
-      <p>
-        Roles listed below have permission to use each tool. The application
-        controls dispatch.
-      </p>
-      <div className="row filters">
-        <input
-          aria-label="Search tools"
-          placeholder="Search tools"
-          type="search"
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <select
-          aria-label="Filter roles"
-          onChange={(e) => filter(e.target.value)}
-        >
-          <option value="">All roles</option>
-          {roles.map(([n]) => (
-            <option key={n} value={n.toLowerCase()}>
-              {n}
-            </option>
-          ))}
-        </select>
-        <small>{matches.length} tools</small>
+      <div className="registryHead">
+        <div>
+          <h2>Tool registry</h2>
+          <p>
+            Roles listed below have permission to use each tool. The application
+            controls dispatch.
+          </p>
+        </div>
+        <div className="row filters">
+          <small aria-live="polite">
+            {c.data
+              ? matches.length + " of " + c.data.tools.length + " tools"
+              : "—"}
+          </small>
+          <SearchField label="Search tools" value={query} change={search} />
+          <Choice
+            label="Filter roles"
+            value={role}
+            change={filter}
+            options={[
+              ["", "All roles"],
+              ...roles.map(([n]): [string, string] => [n.toLowerCase(), n]),
+            ]}
+          />
+          <Choice
+            label="Filter categories"
+            value={category}
+            change={group}
+            options={[
+              ["", "All categories"],
+              ...Array.from(
+                new Set(c.data?.tools.map(toolGroup)),
+                (n): [string, string] => [n, n],
+              ),
+            ]}
+          />
+        </div>
       </div>
       {c.data && !matches.length && (
         <p>No matching tools. Try another role or search.</p>
@@ -214,25 +261,7 @@ function Agents() {
           matches.reduce<
             Record<string, import("./services/api").Caps["tools"]>
           >((groups, t) => {
-            const category = (() => {
-              if (["list_input_files", "inspect_file"].includes(t.id))
-                return "File inspection";
-              if (t.id.startsWith("export_")) return "Data exports";
-              if (t.id === "validate_artifact") return "Artifact validation";
-              if (["group_data", "calculate_statistics"].includes(t.id))
-                return "Numerical calculations";
-              return (
-                (
-                  {
-                    document: "Documents & text",
-                    dataset: "Dataset processing",
-                    math: "Numerical calculations",
-                    visualization: "Visualization",
-                    artifact: "Report generation",
-                  } as Record<string, string>
-                )[t.category] || t.category
-              );
-            })();
+            const category = toolGroup(t);
             (groups[category] ??= []).push(t);
             return groups;
           }, {}),
@@ -255,32 +284,82 @@ function Agents() {
 function Status({ health }: { health: Health }) {
   const c = useLoad(api.caps),
     h = health.data;
-  const [refresh, setRefresh] = useState(false);
+  const [manual, request] = useState(false);
+  const pending = health.pending || c.pending;
+  const unavailable = !!(
+    health.error ||
+    c.error ||
+    !h?.health ||
+    !h.llm ||
+    !c.data
+  );
+  const phase = !manual
+    ? "idle"
+    : pending
+      ? "loading"
+      : unavailable
+        ? "error"
+        : "success";
+  const Icon = {
+    idle: RefreshCw,
+    loading: RefreshCw,
+    error: AlertCircle,
+    success: Check,
+  }[phase];
+  const checked = health.checkedAt;
   useEffect(() => {
-    if (!refresh) return;
-    const timer = setTimeout(() => setRefresh(false), 1200);
+    if (phase !== "success") return;
+    const timer = setTimeout(() => request(false), 2000);
     return () => clearTimeout(timer);
-  }, [refresh]);
+  }, [phase]);
   return (
     <>
       <div className="between">
-        <p>Local configuration · Read only</p>
+        <div>
+          Local configuration · Read only
+          <small>
+            {checked
+              ? "Last checked " + new Date(checked).toLocaleTimeString()
+              : "Checking system…"}
+          </small>
+        </div>
         <button
-          disabled={refresh}
+          className={"refresh " + phase}
+          disabled={pending}
+          aria-live="polite"
           onClick={() => {
-            setRefresh(true);
+            request(true);
             health.retry();
             c.retry();
           }}
         >
-          <RefreshCw />
-          {refresh ? "Refresh requested" : "Refresh status"}
+          <Icon />
+          {
+            {
+              idle: "Refresh status",
+              loading: "Refreshing...",
+              error: "Refresh failed",
+              success: "Status updated",
+            }[phase]
+          }
         </button>
       </div>
+      {phase === "error" && (
+        <div role="alert" className="warning">
+          Unable to refresh all system information. Select Refresh failed to
+          retry.
+        </div>
+      )}
       <Notice {...health} />
       <Notice {...c} />
-      <div className="grid2 preferences">
-        <section className="panel">
+      <div className={"grid2 preferences " + phase}>
+        <section
+          className={
+            h?.health?.status === "healthy" && h.llm?.configured
+              ? "panel"
+              : "panel unhealthy"
+          }
+        >
           <h3>System health</h3>
           <p>
             Backend · {h?.health?.status || "Unavailable"} {h?.health?.version}
@@ -308,7 +387,7 @@ function Status({ health }: { health: Health }) {
             ))}
           </div>
         </section>
-        <section className="panel">
+        <section className={h?.llm?.configured ? "panel" : "panel unhealthy"}>
           <h3>Active AI model</h3>
           <p>{h?.llm?.provider || "Unavailable"}</p>
           <strong>{h?.llm?.model || "Unavailable"}</strong>
@@ -328,12 +407,25 @@ function Status({ health }: { health: Health }) {
             </strong>
           )}
         </section>
-        <section className="panel">
-          <h3>Application limitations</h3>
-          <p>
-            History and download links expire when the backend restarts.
-            Research is limited to supplied sources.
-          </p>
+        <section className="panel limits">
+          <h3>
+            <Info />
+            Application limitations
+          </h3>
+          <div>
+            <History />
+            <p>
+              <strong>Session-based history</strong>History and download links
+              expire when the backend restarts.
+            </p>
+          </div>
+          <div>
+            <FileSearch />
+            <p>
+              <strong>Supplied-source research</strong>Research is limited to
+              supplied sources.
+            </p>
+          </div>
         </section>
       </div>
     </>
@@ -423,31 +515,28 @@ function Overview({ history = false }: { history?: boolean }) {
         <>
           <p>Session history clears when the backend restarts.</p>
           <div className="row">
-            <input
-              type="search"
-              placeholder="Search objectives"
-              aria-label="Search objectives"
-              value={query}
-              onChange={(e) => set(e.target.value)}
+            <SearchField label="Search objectives" value={query} change={set} />
+            <Choice
+              label="Filter status"
+              value={filter}
+              change={choose}
+              options={[
+                ["", "All statuses"],
+                ...states.map((s): [string, string] => [
+                  s,
+                  s.replaceAll("_", " ").replace(/^./, (v) => v.toUpperCase()),
+                ]),
+              ]}
             />
-            <select
-              aria-label="Filter status"
-              onChange={(e) => choose(e.target.value)}
-            >
-              <option value="">All statuses</option>
-              {states.map((s) => (
-                <option value={s} key={s}>
-                  {s.replaceAll("_", " ")}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Sort by date"
-              onChange={(e) => order(e.target.value)}
-            >
-              <option value="new">Newest first</option>
-              <option value="old">Oldest first</option>
-            </select>
+            <Choice
+              label="Sort by date"
+              value={sort}
+              change={order}
+              options={[
+                ["new", "Newest first"],
+                ["old", "Oldest first"],
+              ]}
+            />
           </div>
         </>
       )}
@@ -734,9 +823,11 @@ function Shell() {
           }
           key={loc.pathname + loc.search}
         >
-          {health.data && !health.data.health && (
+          {health.data && health.data.health?.status !== "healthy" && (
             <div className="warning">
-              Backend unavailable. Start FastAPI on the configured address.{" "}
+              {health.data.health
+                ? "Backend status: " + health.data.health.status
+                : "Backend unavailable. Start FastAPI on the configured address."}{" "}
               <button onClick={health.retry}>Retry</button>
             </div>
           )}
