@@ -1,3 +1,6 @@
+import { Sculpture } from "./Studio";
+import { roles } from "./roles";
+import { useLocation } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -51,10 +54,17 @@ function explanation(text: string) {
 const size = (n: number) =>
   n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : Math.ceil(n / 1024) + " KB";
 const examples = {
+  product:
+    "Calculate total revenue and revenue by product. Identify the highest-revenue product.",
+  text: "Summarize the supplied text and cite the source file.",
+  report:
+    "Create a PDF report of the key findings in the supplied document with source references.",
   csv: "Inspect the supplied sales dataset, calculate total revenue, determine revenue by product and identify the highest-revenue product using actual tool results.",
   pdf: "Read the supplied PDF, identify the key findings and provide an accurate structured summary with source and page references.",
 };
 export function Create() {
+  const [drag, setDrag] = useState(false),
+    goal = useLocation().state?.goal;
   const template = useSearchParams()[0].get("template"),
     navigate = useNavigate(),
     caps = useLoad(api.caps),
@@ -64,7 +74,9 @@ export function Create() {
         ? examples.csv
         : template === "pdf"
           ? examples.pdf
-          : "",
+          : typeof goal === "string"
+            ? goal
+            : "",
     ),
     [pdf, report] = useState(true),
     [chart, compare] = useState(template === "csv");
@@ -150,17 +162,26 @@ export function Create() {
         />
         <div className="row">
           <small>Examples</small>
-          {(["csv", "pdf"] as const).map((k) => (
+          {(["csv", "product", "pdf", "text", "report"] as const).map((k) => (
             <button
               type="button"
               key={k}
               disabled={!!id || !!busy}
               onClick={() => {
                 edit(examples[k]);
-                compare(k === "csv");
+                compare(k === "csv" || k === "product");
+                if (k === "report") report(true);
               }}
             >
-              {k === "csv" ? "Compare product revenue" : "Summarize a PDF"}
+              {
+                {
+                  csv: "CSV revenue",
+                  product: "Compare products",
+                  pdf: "PDF research",
+                  text: "Summarize text",
+                  report: "Evidence report",
+                }[k]
+              }
             </button>
           ))}
         </div>
@@ -170,10 +191,13 @@ export function Create() {
         <Notice {...caps} />
         {c && (
           <label
-            className="drop"
+            className={drag ? "drop hot" : "drop"}
+            onDragEnter={() => setDrag(true)}
+            onDragLeave={() => setDrag(false)}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
+              setDrag(false);
               add(e.dataTransfer.files);
             }}
           >
@@ -381,33 +405,66 @@ export function Workspace({ id, results }: { id: string; results: boolean }) {
         <Findings r={r} />
       ) : (
         <>
-          <div className="between">
-            <h3>Agent activity</h3>
-            {current && <Badge s={current} />}
-          </div>
-          <small>
-            Blue border indicates the active agent. Green icons mark completed
-            calls.
-          </small>
-          <Roster
-            current={current}
-            done={
-              new Set(
-                events
-                  .filter((e) => e.event_type === "agent_completed")
-                  .map((e) => e.agent_role || ""),
-              )
-            }
-          />
-          <div className="boards">
-            <section>
+          <div className="studio">
+            <div>
+              <Timeline events={events} />
               <h3>Task board</h3>
+              <details>
+                <summary>Workflow and dependencies</summary>
+                <div className="route">
+                  {events
+                    .filter((e) => e.event_type === "agent_started")
+                    .map((e) => (
+                      <span key={e.sequence}>{e.agent_role}</span>
+                    ))}
+                </div>
+                {r.tasks.map((t) => (
+                  <p key={t.definition.task_id}>
+                    {t.definition.dependencies.join(" + ") || "Start"} →{" "}
+                    {t.definition.task_id} · {t.definition.assigned_agent}{" "}
+                    <Badge s={t.status} />
+                  </p>
+                ))}
+              </details>
               {!count && <p>No tasks assigned.</p>}
               {r.tasks.map((task) => (
                 <TaskCard task={task} key={task.definition.task_id} />
+              ))}{" "}
+            </div>
+            <section className="focus panel">
+              <small className="eyebrow">
+                {current ? "Active agent" : end ? "Execution ended" : "Waiting"}
+              </small>
+              {roles.map(
+                ([name, , desc], i) =>
+                  name.toLowerCase() === (current || agent?.agent_role) && (
+                    <div key={name} className={current ? "lit" : "idle"}>
+                      <Sculpture i={i} />
+                      <h3>{name}</h3>
+                      <p>{desc}</p>
+                      <Badge
+                        s={current ? "active" : agent?.event_type || r.status}
+                      />
+                    </div>
+                  ),
+              )}
+              <Roster
+                current={current}
+                done={
+                  new Set(
+                    events
+                      .filter((e) => e.event_type === "agent_completed")
+                      .map((e) => e.agent_role || ""),
+                  )
+                }
+              />
+              {Object.entries(r.operations || {}).map(([op, s]) => (
+                <div className="line" key={op}>
+                  <code>{op}</code>
+                  <Badge s={s} />
+                </div>
               ))}
             </section>
-            <Timeline events={events} />
           </div>
         </>
       )}
@@ -432,16 +489,29 @@ function TaskCard({ task: t }: { task: Result["tasks"][number] }) {
         <div className="warning">{explanation(t.failure.message)}</div>
       )}
       {t.output?.interpretation && <p>{t.output.interpretation}</p>}
-      <code>{t.evidence_references.join(", ")}</code>
+      {!!t.evidence_references.length && (
+        <details>
+          <summary>
+            Evidence references ({t.evidence_references.length})
+          </summary>
+          <code>{t.evidence_references.join(", ")}</code>
+        </details>
+      )}
     </article>
   );
 }
 function Timeline({ events }: { events: Result["events"] }) {
   const [q, filter] = useState("");
+  const stream = useRef<HTMLDivElement>(null),
+    follow = useRef(true);
+  useEffect(() => {
+    const el = stream.current;
+    if (el && follow.current && !q) el.scrollTop = el.scrollHeight;
+  }, [events.length, q]);
   return (
     <section>
       <div className="between">
-        <h3>Timeline</h3>
+        <h3>Mission activity</h3>
         <input
           aria-label="Filter events"
           placeholder="Filter events"
@@ -449,7 +519,16 @@ function Timeline({ events }: { events: Result["events"] }) {
           onChange={(e) => filter(e.target.value)}
         />
       </div>
-      <div className="panel log" tabIndex={0}>
+      <div
+        ref={stream}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          follow.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+        className="panel log"
+        tabIndex={0}
+      >
         {events.map((e) => {
           const title = [
             e.event_type.replaceAll("_", " "),
@@ -463,9 +542,27 @@ function Timeline({ events }: { events: Result["events"] }) {
             (title + " " + e.summary)
               .toLowerCase()
               .includes(q.toLowerCase()) && (
-              <article key={e.sequence}>
+              <article key={e.sequence} className={e.event_type}>
+                {e.agent_role ? (
+                  <Sculpture
+                    i={Math.max(
+                      0,
+                      roles.findIndex(
+                        ([n]) => n.toLowerCase() === e.agent_role,
+                      ),
+                    )}
+                  />
+                ) : (
+                  <span className="seq">{e.sequence}</span>
+                )}
                 <small>{new Date(e.timestamp).toLocaleTimeString()}</small>
                 <strong>{title}</strong>
+                {e.metadata.tool_id && (
+                  <details>
+                    <summary>Tool details</summary>
+                    {e.metadata.tool_id} · {e.task_id || "Mission"}
+                  </details>
+                )}
                 <p>{explanation(e.metadata.code || e.summary)}</p>
               </article>
             )
@@ -509,6 +606,18 @@ function Findings({ r }: { r: Result }) {
   return (
     <>
       <section className="panel">
+        {report?.numbers_checked && (
+          <div className="highlight">
+            <small>Verified findings</small>
+            <h2>{report.executive_summary}</h2>
+            <strong>{report.key_findings[1]}</strong>
+            {r.numerical_results
+              .filter((n) => n.tool === "group_data")
+              .map((n) => (
+                <Bars key={n.result_id} data={n.data} />
+              ))}
+          </div>
+        )}
         <h3>{report?.report_title || "Mission summary"}</h3>
         {report?.application_checks && (
           <>
@@ -518,7 +627,10 @@ function Findings({ r }: { r: Result }) {
         )}
         <h4>AI review</h4>
         {report?.numbers_checked && r.status === "completed" ? (
-          <p>No unresolved review issues.</p>
+          <details>
+            <summary>No unresolved review issues · Raw AI assessments</summary>
+            Critic {r.review_verdict} · Verifier {r.verification_verdict}
+          </details>
         ) : (
           <div className="row">
             Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
@@ -562,8 +674,7 @@ function Findings({ r }: { r: Result }) {
       </h3>
       {report?.numbers_checked && (
         <p>
-          {report.executive_summary} |{" "}
-          {report.key_findings.join(" | ")}
+          {report.executive_summary} | {report.key_findings.join(" | ")}
         </p>
       )}
       {report?.validated_research
@@ -732,5 +843,38 @@ function FileCard({
       </dialog>
       <code>{f.source_refs.join(" · ")}</code>
     </article>
+  );
+}
+
+function Bars({ data }: { data: Record<string, unknown> }) {
+  const rows: Record<string, unknown>[] = Array.isArray(data.rows)
+    ? data.rows
+    : [];
+  const metric = Object.keys(rows[0] || {}).filter(
+    (k) => typeof rows[0][k] === "number",
+  );
+  if (metric.length !== 1) return null;
+  const k = metric[0],
+    max = Math.max(...rows.map((r) => Math.abs(Number(r[k]))), 1e-12);
+  return (
+    <div className="bars">
+      <small>{k} by group · magnitude</small>
+      {rows.map((r, i) => (
+        <div key={i}>
+          <span>
+            {Object.entries(r)
+              .filter(([n]) => n !== k)
+              .map(([, v]) => String(v))
+              .join(", ")}
+          </span>
+          <i style={{ width: (100 * Math.abs(Number(r[k]))) / max + "%" }} />
+          <strong>
+            {Number(r[k]).toLocaleString("en-US", {
+              maximumSignificantDigits: 15,
+            })}
+          </strong>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Landing, Theme, Sculpture } from "./Studio";
+import { useCallback, useEffect, useState } from "react";
 import {
   Link,
   NavLink,
@@ -9,11 +10,6 @@ import {
 } from "react-router-dom";
 import {
   Network,
-  Search,
-  Terminal,
-  ScanEye,
-  ShieldCheck,
-  FileText,
   ArrowRight,
   LayoutDashboard,
   Plus,
@@ -21,14 +17,11 @@ import {
   Settings,
   Menu,
   X,
-  Sun,
-  Moon,
+  Activity,
+  PanelLeft,
   Server,
   Database,
-  ChartColumn,
   FileSearch,
-  Download,
-  Activity,
   RefreshCw,
   ChevronRight,
   Layers,
@@ -40,27 +33,12 @@ import {
 import { api, useLoad, active, type Mission } from "@/services/api";
 import { Create, Workspace } from "./Mission";
 
-const roles = [
-  [
-    "Manager",
-    Network,
-    "Plans the mission, sets requirements and assigns tasks.",
-  ],
-  [
-    "Researcher",
-    Search,
-    "Reads supplied documents and cites evidence by page.",
-  ],
-  ["Executor", Terminal, "Runs approved calculations and data operations."],
-  ["Critic", ScanEye, "Reviews the work and identifies gaps or errors."],
-  ["Verifier", ShieldCheck, "Checks mandatory requirements against evidence."],
-  ["Reporter", FileText, "Structures the findings for review and delivery."],
-] as const;
+import { roles } from "./roles";
 const nav = [
-  ["/dashboard", "Overview", LayoutDashboard],
-  ["/new", "New mission", Plus],
-  ["/history", "Mission history", History],
-  ["/agents", "Agents & tools", Network],
+  ["/dashboard", "Mission Control", LayoutDashboard],
+  ["/new", "Create Mission", Plus],
+  ["/history", "Mission History", History],
+  ["/agents", "Agents & Tools", Network],
   ["/settings", "Settings", Settings],
 ] as const;
 function Mark() {
@@ -69,7 +47,7 @@ function Mark() {
       {roles.map(([n], i) => (
         <g key={n} transform={"rotate(" + i * 60 + " 32 32)"}>
           <path
-            d="M32 8L53 20 32 32Z"
+            d="M32 8Q47 8 53 20M32 8Q43 29 32 32"
             fill="none"
             stroke="currentColor"
             strokeWidth="3"
@@ -81,144 +59,12 @@ function Mark() {
     </svg>
   );
 }
-function Brand() {
+export function Brand() {
   return (
-    <Link to="/" className="brand">
+    <Link to="/" aria-label="ORCHESTRA home" className="brand">
       <Mark />
-      ORCHESTRA
+      <span>ORCHESTRA</span>
     </Link>
-  );
-}
-function Orbit() {
-  return (
-    <div className="orbit" aria-label="Six coordinated agents">
-      <svg viewBox="0 0 500 500" className="tracks">
-        {[78, 127, 188, 223].map((r) => (
-          <circle key={r} cx="250" cy="250" r={r} />
-        ))}
-        {roles.map(([n], i) => (
-          <g key={n} transform={"rotate(" + i * 60 + " 250 250)"}>
-            <path d="M250 250 Q215 158 250 62 L413 156" />
-            <circle cx="250" cy="123" r="3" fill="#6ba6ff" />
-          </g>
-        ))}
-        <g className="spin">
-          <circle cx="250" cy="27" r="4" fill="#8bbcff" />
-          <circle cx="250" cy="473" r="3" fill="#967aff" />
-        </g>
-      </svg>
-      <div className="hub">
-        <Mark />
-      </div>
-      {roles.map(([n, I], i) => (
-        <div
-          className="sat"
-          key={n}
-          style={{
-            left:
-              50 + 32.6 * Math.round(Math.sin((i * Math.PI) / 3) * 1.15) + "%",
-            top: 50 - 37.6 * Math.cos((i * Math.PI) / 3) + "%",
-          }}
-        >
-          <I />
-          {n}
-        </div>
-      ))}
-    </div>
-  );
-}
-function Landing() {
-  return (
-    <div className="landing">
-      <header>
-        <Brand />
-        <nav>
-          <a href="#workflow">How it works</a>
-          <Link to="/agents">Agents</Link>
-          <a href="#capabilities">Capabilities</a>
-        </nav>
-        <Link className="btn" to="/dashboard">
-          Mission Control <ArrowRight />
-        </Link>
-      </header>
-      <main>
-        <section className="hero">
-          <div>
-            <div className="eyebrow">
-              <span className="pulse" /> MULTI-AGENT DIGITAL WORKFORCE
-            </div>
-            <h1>
-              One objective.
-              <br />
-              Six intelligent
-              <br className="narrow" /> agents.
-              <br />
-              <em>Real results.</em>
-            </h1>
-            <p>
-              Turn a single objective into coordinated work. Six specialized AI
-              agents analyze your files, check the evidence and deliver
-              downloadable reports.
-            </p>
-            <div className="row">
-              <Link className="btn primary" to="/new">
-                Start a mission <ArrowRight />
-              </Link>
-              <Link className="btn" to="/agents">
-                <Network /> Explore agents
-              </Link>
-            </div>
-          </div>
-          <Orbit />
-        </section>
-        <div className="strip" id="capabilities">
-          {(
-            [
-              [Database, "Dataset analysis", "CSV statistics and comparisons"],
-              [FileSearch, "Document research", "Findings with page citations"],
-              [
-                ChartColumn,
-                "Data visualization",
-                "Downloadable comparison charts",
-              ],
-              [Download, "PDF reporting", "Structured evidence reports"],
-            ] as const
-          ).map(([I, title, desc]) => (
-            <article key={title}>
-              <I />
-              <div>
-                <strong>{title}</strong>
-                <small>{desc}</small>
-              </div>
-            </article>
-          ))}
-        </div>
-        <section id="workflow">
-          <div className="eyebrow">HOW IT WORKS</div>
-          <h2>From objective to evidence</h2>
-          <div className="grid3">
-            {[
-              "Describe your goal and attach a CSV, PDF, text or Markdown file.",
-              "LangGraph routes tasks to specialized agents using approved local tools.",
-              "Review citations, warnings and results before downloading your files.",
-            ].map((t, i) => (
-              <article className="panel" key={t}>
-                <b>0{i + 1}</b>
-                <p>{t}</p>
-              </article>
-            ))}
-          </div>
-          <p>
-            Inference runs locally with Ollama. Research uses the material you
-            supply. Findings can require review.
-          </p>
-        </section>
-      </main>
-      <footer>
-        <Brand />
-        <Link to="/settings">System status →</Link>
-      </footer>
-    </div>
   );
 }
 type Health = ReturnType<
@@ -264,6 +110,7 @@ function Lights({ health }: { health: Health }) {
   );
 }
 function Agents() {
+  const [chosen, select] = useState(0);
   const c = useLoad(api.caps);
   return (
     <>
@@ -275,58 +122,77 @@ function Agents() {
         LangGraph schedules eligible tasks sequentially. Each worker receives
         the results of its approved operations.
       </p>
-      <div className="grid3">
+      <div className="profiles">
         {roles.map(([name, I, desc], i) => (
-          <article className="panel" key={name}>
+          <button
+            className="panel"
+            aria-pressed={chosen === i}
+            onClick={() => select(i)}
+            key={name}
+          >
+            <Sculpture i={i} />
             <I />
             <h3>
               {i + 1}. {name}
             </h3>
             <p>{desc}</p>
-          </article>
+          </button>
         ))}
       </div>
+      <p>
+        <strong>{roles[chosen][0]} permissions · </strong>
+        {c.data?.tools
+          .filter((t) => t.roles.includes(roles[chosen][0].toLowerCase()))
+          .map((t) => t.id)
+          .join(", ") || (c.data ? "No direct tools" : "Unavailable")}
+      </p>
       <h2>Tool registry</h2>
       <p>
         Roles listed below have permission to use each tool. The application
         controls dispatch.
       </p>
       <Notice {...c} />
-      {[
-        "Documents",
-        "Datasets",
-        "Calculations",
-        "Visualization",
-        "Reports & exports",
-        "Validation",
-      ].map((n, i) => (
-        <section key={n}>
-          {c.data && (
-            <>
-              <h3>{n}</h3>
-              {c.data.tools
-                .filter(
-                  (t) =>
-                    (t.id === "validate_artifact"
-                      ? 5
-                      : [
-                          "document",
-                          "dataset",
-                          "math",
-                          "visualization",
-                          "artifact",
-                        ].indexOf(t.category)) === i,
-                )
-                .map((t) => (
-                  <div className="line" key={t.id}>
-                    <code>{t.id}</code>
-                    <small>{t.roles.join(" · ")}</small>
-                  </div>
-                ))}
-            </>
-          )}
-        </section>
-      ))}
+      {c.data &&
+        Object.entries(
+          c.data.tools.reduce<
+            Record<string, import("./services/api").Caps["tools"]>
+          >((groups, t) => {
+            const category = (() => {
+              if (["list_input_files", "inspect_file"].includes(t.id))
+                return "File inspection";
+              if (t.id.startsWith("export_")) return "Data exports";
+              if (t.id === "validate_artifact") return "Artifact validation";
+              if (["group_data", "calculate_statistics"].includes(t.id))
+                return "Numerical calculations";
+              return (
+                (
+                  {
+                    document: "Documents & text",
+                    dataset: "Dataset processing",
+                    math: "Numerical calculations",
+                    visualization: "Visualization",
+                    artifact: "Report generation",
+                  } as Record<string, string>
+                )[t.category] || t.category
+              );
+            })();
+            (groups[category] ??= []).push(t);
+            return groups;
+          }, {}),
+        ).map(([group, tools]) => (
+          <section key={group}>
+            <h3>{group}</h3>
+            {tools?.map((t) => (
+              <details key={t.id}>
+                <summary>
+                  <code>{t.id}</code>
+                </summary>
+                {t.id.replaceAll("_", " ")} · Allowed roles:{" "}
+                {t.roles.join(", ")}
+              </details>
+            ))}
+          </section>
+        ))}
     </>
   );
 }
@@ -336,7 +202,7 @@ function Status({ health }: { health: Health }) {
   return (
     <section className="panel">
       <div className="between">
-        <h3>Local system</h3>
+        <h3>System status · Read only</h3>
         <button
           onClick={() => {
             health.retry();
@@ -345,6 +211,10 @@ function Status({ health }: { health: Health }) {
         >
           <RefreshCw /> Refresh status
         </button>
+      </div>
+      <div className="line">
+        Switch appearance
+        <Theme />
       </div>
       <Notice {...health} />
       {h &&
@@ -379,12 +249,18 @@ function Status({ health }: { health: Health }) {
 function Overview({ history = false }: { history?: boolean }) {
   const list = useLoad(api.list, 4000),
     [query, set] = useState(""),
+    [sort, order] = useState("new"),
     [filter, choose] = useState(""),
     all = list.data || [];
   const shown = all.filter(
     (m) =>
       (!filter || m.status === filter) &&
       m.objective.toLowerCase().includes(query.toLowerCase()),
+  );
+  shown.sort(
+    (a, b) =>
+      (Date.parse(b.created_at) - Date.parse(a.created_at)) *
+      (sort === "new" ? 1 : -1),
   );
   const states = Array.from(new Set(all.map((m) => m.status)));
   return (
@@ -472,6 +348,13 @@ function Overview({ history = false }: { history?: boolean }) {
                 </option>
               ))}
             </select>
+            <select
+              aria-label="Sort by date"
+              onChange={(e) => order(e.target.value)}
+            >
+              <option value="new">Newest first</option>
+              <option value="old">Oldest first</option>
+            </select>
           </div>
         </>
       )}
@@ -492,9 +375,31 @@ function Overview({ history = false }: { history?: boolean }) {
             </Link>
           </div>
         )}
-        {shown.slice(0, history ? undefined : 5).map((m) => (
-          <MissionRow m={m} key={m.mission_id} />
-        ))}
+        {!!shown.length && (
+          <div className="scroll">
+            <table className="ledger">
+              <thead>
+                <tr>
+                  {[
+                    "Objective",
+                    "Created",
+                    "Status",
+                    "Tasks done",
+                    "Files",
+                    "Duration",
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.slice(0, history ? undefined : 5).map((m) => (
+                  <MissionRow m={m} key={m.mission_id} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
       {!history && (
         <>
@@ -515,23 +420,60 @@ function Overview({ history = false }: { history?: boolean }) {
     </>
   );
 }
-function MissionRow({ m }: { m: Mission }) {
+function Duration({ id }: { id: string }) {
+  const result = useLoad(useCallback(() => api.result(id), [id]));
+  const events = result.data?.events;
+  const start = events?.find((e) => e.event_type === "mission_started"),
+    last = events?.at(-1);
   return (
-    <Link
-      className="line"
-      to={"/mission/" + m.mission_id + (active(m.status) ? "" : "/results")}
-    >
-      <div>
-        {m.title}
-        <small>
-          {new Date(m.created_at).toLocaleString()} ·{" "}
-          {m.task_counts.completed || 0} completed tasks · {m.artifact_count}{" "}
-          files
-        </small>
-      </div>
-      <Badge s={m.status} />
-      <ChevronRight />
-    </Link>
+    <>
+      {result.error
+        ? "Unavailable"
+        : !events
+          ? "Loading…"
+          : start && last
+            ? Math.max(
+                0,
+                Math.round(
+                  (Date.parse(last.timestamp) - Date.parse(start.timestamp)) /
+                    1000,
+                ),
+              ) + " s"
+            : "—"}
+    </>
+  );
+}
+function MissionRow({ m }: { m: Mission }) {
+  const [show, toggle] = useState(false);
+  return (
+    <tr>
+      <td>
+        <Link
+          to={"/mission/" + m.mission_id + (active(m.status) ? "" : "/results")}
+        >
+          {m.objective}
+          <ChevronRight />
+        </Link>
+      </td>
+      <td>{new Date(m.created_at).toLocaleString()}</td>
+      <td>
+        <Badge s={m.status} />
+      </td>
+      <td>
+        {m.task_counts.completed || 0} /{" "}
+        {Object.values(m.task_counts).reduce((a, b) => a + b, 0)}
+      </td>
+      <td>{m.artifact_count}</td>
+      <td>
+        {active(m.status) ? (
+          "—"
+        ) : show ? (
+          <Duration id={m.mission_id} />
+        ) : (
+          <button onClick={() => toggle(true)}>Show</button>
+        )}
+      </td>
+    </tr>
   );
 }
 export function Badge({ s }: { s: string }) {
@@ -551,7 +493,7 @@ export function Notice({
       {error} <button onClick={retry}>Retry</button>
     </div>
   ) : !data ? (
-    <p>Connecting…</p>
+    <p className="skeleton">Connecting…</p>
   ) : null;
 }
 export function Roster({
@@ -586,18 +528,28 @@ function Shell() {
   const loc = useLocation(),
     health = useLoad(api.health, 12000),
     [open, toggle] = useState(false),
-    [light, theme] = useState(localStorage.theme === "light"),
+    [compact, fold] = useState(false),
     { id } = useParams();
+  useEffect(() => {
+    const wide = matchMedia("(min-width:961px)");
+    function close() {
+      toggle(false);
+    }
+    wide.addEventListener("change", close);
+    if (open)
+      document.querySelector<HTMLButtonElement>("aside .mobile")?.focus();
+    return () => wide.removeEventListener("change", close);
+  }, [open]);
   const results = loc.pathname.endsWith("/results");
   const title =
     nav.find((n) => n[0] === loc.pathname)?.[1] ||
     (results ? "Mission results" : "Live workspace");
   useEffect(() => {
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
   }, [loc.pathname]);
   return (
     <div
-      className={"shell " + (light ? "light" : "")}
+      className={"shell " + (compact ? "compact" : "")}
       onKeyDown={(e) => {
         if (e.key === "Escape") toggle(false);
       }}
@@ -611,44 +563,71 @@ function Shell() {
       )}
       <aside className={open ? "open" : ""}>
         <Brand />
+        <button
+          className="fold"
+          aria-label="Toggle sidebar"
+          onClick={() => fold(!compact)}
+        >
+          <PanelLeft />
+        </button>
+        <button className="mobile" onClick={() => toggle(false)}>
+          Close menu
+        </button>
         {nav.map(([url, n, I]) => (
-          <NavLink key={url} to={url} onClick={() => toggle(false)}>
+          <NavLink
+            title={n}
+            aria-label={n}
+            key={url}
+            to={url}
+            onClick={() => toggle(false)}
+          >
             <I />
-            {n}
+            <span>{n}</span>
           </NavLink>
         ))}
-        <Link to="/settings" className="bottom">
+        <Link
+          to="/settings"
+          aria-label="Local system"
+          onClick={() => toggle(false)}
+          className="bottom"
+        >
           <Server />
-          Local system
+          <span>Local system</span>
           <Lights health={health} />
         </Link>
+        <Theme />
       </aside>
-      <div className="body">
+      <div
+        className="body"
+        ref={(node) => {
+          if (node) node.inert = open;
+        }}
+      >
         <header>
           <button
             className="mobile"
+            aria-expanded={open}
             aria-label="Menu"
             onClick={() => toggle(!open)}
           >
             {open ? <X /> : <Menu />}
           </button>
-          <h2>{title === "Overview" ? "Mission Control" : title}</h2>
+          <div className="heading">
+            <small className="eyebrow">Champagne Intelligence</small>
+            <h2>{title}</h2>
+          </div>
           <Lights health={health} />
-          <button
-            aria-label="Change theme"
-            onClick={() => {
-              localStorage.theme = light ? "dark" : "light";
-              theme(!light);
-            }}
-          >
-            {light ? <Moon /> : <Sun />}
-          </button>
           <Link className="btn primary" to="/new" aria-label="New mission">
             <Plus />
             <span>New mission</span>
           </Link>
         </header>
-        <main key={loc.pathname + loc.search}>
+        <main
+          className={
+            id ? (results ? "results" : "live") : loc.pathname.slice(1)
+          }
+          key={loc.pathname + loc.search}
+        >
           {health.data && !health.data.health && (
             <div className="warning">
               Backend unavailable. Start FastAPI on the configured address.{" "}
