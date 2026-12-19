@@ -1,9 +1,12 @@
 """Sequential local acceptance. Atomic request slots survive separate runs."""
 import argparse
+import atexit
 import json
 import re
 import sys
 import time
+import shutil
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -15,12 +18,15 @@ from app.core.llm import LLMClient, LLMRequestBudgetError, request_meter
 from app.services.mission_service import MissionService
 from app.agents.registry import create_builtin_registry
 
-ROOT = Path(__file__).resolve().parents[2]/"storage"/"phase42"
+ROOT = Path(__file__).resolve().parents[2] / "storage" / "phase42-runs" / f"run-{uuid.uuid4().hex}"
+# This script owns only its unique run directory; it never consumes or requires
+# reservations from another live-validation run.
 PREVIOUS = 24
 ADDITIONAL = 20
 CAP = PREVIOUS + ADDITIONAL
 PDF_BASELINE = 48
 PDF_CEILING = 56
+atexit.register(lambda: shutil.rmtree(ROOT, ignore_errors=True))
 OBJECTIVES = dict(
     dataset="Inspect the supplied sales dataset, calculate total revenue, determine revenue by product and identify the highest-revenue product using actual tool results.",
     document="Read the supplied PDF, identify the key findings and provide an accurate structured summary with source and page references.",
@@ -138,6 +144,10 @@ def main():
             if response.status_code!=200 or not response.json().get("configured",True):
                 return 2
     ROOT.mkdir(parents=True,exist_ok=True)
+    # Acquire only this run's synthetic prior allocation; no shared phase42
+    # reservations are read or modified.
+    for i in range(1, PDF_BASELINE + 1):
+        (ROOT / f"request-{i:02}.slot").write_text("owned-by-this-test")
     success=True
     for name in OBJECTIVES if args.scenario=="both" else [args.scenario]:
         if name != "document":

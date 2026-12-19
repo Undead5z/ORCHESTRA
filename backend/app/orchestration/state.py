@@ -13,6 +13,7 @@ class MissionRuntime:
         self.definition = definition
         self.status = MissionStatus.CREATED
         self.tasks: dict[str, RuntimeTask] = {}
+        self.document_sources: dict[str, str] = {}
         self.plan: dict[str, Any] | None = None
         self.outputs: dict[str, dict[str, Any]] = {}
         self.research_findings: list[str] = []
@@ -32,6 +33,9 @@ class MissionRuntime:
         self.decisions = []
         self.input_file_ids: list[str] = []
         self.tool_results: list[dict[str, Any]] = []
+        # Mission-owned, task-scoped trusted observation references.  This is
+        # derived only from dispatcher results and survives worker-loop re-entry.
+        self.task_observations: dict[str, list[str]] = {}
 
     def event(self, event_type: MissionEventType, summary: str, **kwargs: Any) -> None:
         self.events.append(MissionEvent(mission_id=self.definition.mission_id, sequence=len(self.events)+1, timestamp=datetime.now(timezone.utc), event_type=event_type, summary=summary, **kwargs))

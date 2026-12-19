@@ -147,7 +147,9 @@ def assess_requirements(runtime, owned, missing=()):
     if request.pdf_report or request.comparison_chart:
         owned.add("delivery")  # Publication must still pass before terminal success.
     unresolved = []
-    if missing:
+    if "uncertain" in missing:
+        unresolved.append("Comparison evidence is missing or contradictory.")
+    if set(missing) - {"uncertain"}:
         unresolved.append("Some supplied sources have no validated citations.")
     if request.constraints or request.requested_deliverables or request.success_criteria.required_deliverables:
         unresolved.append("Additional requirements need independent review.")

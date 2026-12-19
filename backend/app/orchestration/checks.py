@@ -9,7 +9,7 @@ from app.orchestration.numeric import close, require
 
 def verify_operations(runtime, executor, summaries):
     steps = csv_steps(runtime)
-    if not steps and not summaries:
+    if not steps and not summaries and not runtime.document_sources:
         return None
     if any(task.status != "completed" for task in runtime.tasks.values()):
         return None
@@ -24,6 +24,10 @@ def verify_operations(runtime, executor, summaries):
                 and meta.status == "succeeded" and meta.tool_id == name
                 and result.model_dump(mode="json") == registered[ref], "Invalid execution reference")
         return result
+
+    if runtime.document_sources:
+        from app.orchestration.documents import verify
+        return verify(runtime, executor, registered, summaries)
 
     if summaries:
         sources = set()

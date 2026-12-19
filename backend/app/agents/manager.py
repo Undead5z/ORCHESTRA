@@ -1,4 +1,5 @@
 from app.agents.base import BaseAgent
+from app.tools.compatibility import compatible
 from app.agents.prompts.manager import SYSTEM_PROMPT, VERSION
 from app.core.exceptions import AgentExecutionException
 from app.schemas.agents import AgentCapability, AgentRole, PermissionMetadata
@@ -72,6 +73,10 @@ class ManagerAgent(BaseAgent[ManagerInput, ManagerOutput]):
                 if any("file_id" in op.arguments and op.arguments["file_id"] not in payload.available_input_files
                        for op in task.operations):
                     raise AgentExecutionException("invalid_plan", "Unregistered operation input.")
+                for op in task.operations:
+                    for source in payload.files:
+                        if op.arguments.get("file_id") == source.get("file_id") and not compatible(op.tool_id, source["media_type"]):
+                            raise AgentExecutionException("invalid_plan", "Select a tool compatible with the source format.")
         graph = {task.task_id: set(task.dependencies) for task in tasks}
         visiting: set[str] = set()
         visited: set[str] = set()

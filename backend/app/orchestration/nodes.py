@@ -10,6 +10,8 @@ from app.core.llm import LLMClient, LLMError, request_meter
 from app.core.exceptions import AgentExecutionException
 from app.services.workspace_service import WorkspaceError
 from app.orchestration.governance import review_objective, reconcile
+from app.orchestration import documents
+from app.tools.compatibility import document_comparison, READERS
 from app.orchestration.checks import verify_operations
 from app.orchestration.numeric import assess_requirements
 from app.orchestration.csv_steps import csv_steps, recap
@@ -135,6 +137,14 @@ class OrchestrationNodes:
             runtime.status = MissionStatus.NEEDS_CLARIFICATION
             runtime.limitations.extend(output.clarification_questions or ["Manager requires clarification."])
             return self._state(runtime)
+        if document_comparison(runtime):
+            # Compile the Manager's approved research scope into one authorized read
+            # per source and a dependent comparison. Never reuse proposed arguments.
+            if not all(t.assigned_agent == AgentRole.RESEARCHER for t in output.planned_tasks):
+                runtime.fail("invalid_plan", "Document comparison requires page-aware research.")
+                return self._state(runtime)
+            if output.planned_tasks:
+                output = output.model_copy(update={"planned_tasks": documents.tasks_for(runtime)})
         if len(output.planned_tasks) > runtime.definition.configuration.budget.max_tasks:
             runtime.event(Event.BUDGET_EXHAUSTED, "Plan exceeds task limit.")
             runtime.fail("task_budget_exhausted", "Manager plan exceeds mission task budget.")
@@ -195,6 +205,8 @@ class OrchestrationNodes:
         task.started_at = datetime.now(timezone.utc); task.attempt_count += 1
         runtime.event(MissionEventType.TASK_STARTED, f"Task {task.task_id} started.", task_id=task.task_id, agent_role=task.definition.assigned_agent)
         role = task.definition.assigned_agent
+        if task.task_id in runtime.document_sources:
+            return self._extract(runtime, task)
         if runtime.inputs or required_tools(task.definition):
             if role in {AgentRole.RESEARCHER, AgentRole.EXECUTOR} and hasattr(self.registry.get_by_role(role), "decide_with_metadata"):
                 return self._worker_loop(runtime, task)
@@ -231,6 +243,85 @@ class OrchestrationNodes:
         runtime.event(MissionEventType.TASK_COMPLETED, f"Task {task.task_id} processed as {task.status.value}.", task_id=task.task_id)
         return self._state(runtime)
 
+    def _extract(self, runtime, task):
+        source = runtime.document_sources[task.task_id]
+        tool = READERS[runtime.inputs[source]["media_type"]]
+        role = task.definition.assigned_agent
+        mid = runtime.definition.mission_id
+
+        def emit(event, **metadata):
+            runtime.event(event, event.value, task_id=task.task_id, agent_role=role, metadata=metadata)
+
+        try:
+            self.tool_executor.workspace.consume_tool_iteration(mid, task.task_id)
+            call = ToolInvocation(mission_id=mid, task_id=task.task_id, agent_role=role,
+                                  tool_id=tool, arguments={"file_id": source})
+            ids = dict(tool_id=tool, invocation_id=call.invocation_id)
+            emit(Event.TOOL_PROPOSED, **ids)
+            result = self.tool_executor.execute(call, notify=lambda kind: emit(Event(kind), **ids))
+            runtime.tool_results.append(result.model_dump(mode="json"))
+            if result.metadata.status == ToolExecutionStatus.SUCCEEDED:
+                runtime.task_observations.setdefault(task.task_id, []).append(result.result_id)
+            if result.error:
+                emit(Event.TOOL_FAILED, code=result.error.code, result_id=result.result_id, **ids)
+                raise ValueError("Extraction failed")
+            emit(Event.TOOL_COMPLETED, result_id=result.result_id, **ids)
+            documents.validate_read(result, source, mid, task.task_id, tool)
+            task.evidence_references = [result.result_id]
+            task.output = dict(status="completed", results=task.evidence_references,
+                               interpretation="Extracted " + runtime.inputs[source]["filename"])
+            runtime.outputs[task.task_id] = task.output
+            transition_task(task, RuntimeTaskStatus.COMPLETED)
+            emit(Event.TASK_COMPLETED)
+        except (ValueError, WorkspaceError):
+            transition_task(task, RuntimeTaskStatus.FAILED)
+            emit(Event.TASK_FAILED)
+            runtime.fail("extraction_failed", "A complete, readable source is required for comparison.", task.task_id)
+        task.completed_at = datetime.now(timezone.utc)
+        task.duration_seconds = (task.completed_at-task.started_at).total_seconds()
+        return self._state(runtime)
+
+    def _operations_complete(self, runtime, task) -> bool:
+        """Resolve accepted operations against dispatcher-owned, scoped records."""
+        required = list(task.definition.operations)
+        # A plan may name additional required tools outside `operations` (for
+        # example a derived-artifact inspection).  Do not hide those tools until
+        # every required tool has an argument-bearing operation requirement.
+        if not required or {item.tool_id for item in required} != required_tools(task.definition):
+            return False
+        mid = runtime.definition.mission_id
+        records = [r for r in runtime.tool_results if r["metadata"].get("mission_id") == mid
+                   and r["metadata"].get("task_id") == task.task_id
+                   and r["metadata"].get("status") == "succeeded"]
+        for requirement in required:
+            spec = self.tool_executor.registry.get(requirement.tool_id)
+            if requirement.arguments is None:
+                if not any(r["metadata"].get("tool_id") == requirement.tool_id
+                           and r["result_id"] in self.tool_executor.results
+                           and self.tool_executor.results[r["result_id"]].metadata.mission_id == mid
+                           and self.tool_executor.results[r["result_id"]].metadata.task_id == task.task_id
+                           for r in records):
+                    return False
+                continue
+            expected = dict(requirement.arguments)
+            if "file_id" in spec.input_model.model_fields and "file_id" not in expected:
+                if len(runtime.inputs) != 1:
+                    return False
+                expected["file_id"] = next(iter(runtime.inputs))
+            try:
+                expected = spec.input_model.model_validate(expected).model_dump(mode="json")
+            except ValidationError:
+                return False
+            canonical = json.dumps(expected, sort_keys=True, separators=(",", ":"), default=str)
+            if not any(r["metadata"].get("tool_id") == requirement.tool_id
+                       and json.dumps(r["metadata"].get("validated_arguments", {}), sort_keys=True, separators=(",", ":"), default=str) == canonical
+                       and r["result_id"] in self.tool_executor.results
+                       and self.tool_executor.results[r["result_id"]].metadata.mission_id == mid
+                       and self.tool_executor.results[r["result_id"]].metadata.task_id == task.task_id
+                       for r in records):
+                return False
+        return True
+
     def _worker_loop(self, runtime, task):
         role = task.definition.assigned_agent
         agent = self.registry.get_by_role(role)
@@ -253,7 +344,14 @@ class OrchestrationNodes:
             return self._state(runtime)
         collected = {}
         numeric = None
-        seen = set()
+        # Persist duplicate protection across loop restarts as well as within a
+        # single decision cycle; identities use validated dispatcher arguments.
+        seen = {(r["metadata"]["tool_id"], json.dumps(r["metadata"]["validated_arguments"], sort_keys=True))
+                for r in runtime.tool_results if r["metadata"].get("task_id") == task.task_id
+                and r["metadata"].get("status") == "succeeded"}
+        rejected = set()
+        comparison = bool(runtime.document_sources)
+        rows = []
 
         def emit(kind, **metadata):
             runtime.event(kind, kind.value, task_id=task.task_id, agent_role=role, metadata=metadata)
@@ -286,11 +384,29 @@ class OrchestrationNodes:
                 payload = self.context.research_input(runtime, task.definition)
                 extra["available_tools"] = tools
                 payload.assigned_task += " "+task.definition.expected_output
+                if comparison:
+                    try:
+                        lines = documents.catalog(observations)
+                    except ValueError:
+                        runtime.fail("comparison_limit", "Supply shorter, readable documents.", task.task_id)
+                        break
+                    extra = dict(available_tools=[], passages=[
+                        (i, runtime.inputs[c["source_id"]]["filename"], c["page"], c["finding"])
+                        for i, c in enumerate(lines, 1)])
             else:
                 payload = self.context.execution_input(runtime, task.definition)
-                successful = {r["result_id"] for r in runtime.tool_results
-                              if r["metadata"]["task_id"] == task.task_id and r["metadata"]["status"] == "succeeded"}
-                payload.operations_covered = covers(runtime, task, self.tool_executor, successful)
+                successful_records = [r for r in runtime.tool_results
+                                      if r["metadata"]["task_id"] == task.task_id
+                                      and r["metadata"]["status"] == "succeeded"]
+                successful = {r["result_id"] for r in successful_records}
+                # Explicit Manager operations use canonical operation identity.
+                # Legacy capability-only plans retain their existing deterministic
+                # coverage path, which derives requirements from the objective.
+                payload.operations_covered = (
+                    self._operations_complete(runtime, task)
+                    if task.definition.operations
+                    else covers(runtime, task, self.tool_executor, successful)
+                )
             remaining = budget.max_generation_requests - metrics.generation_requests
             payload.constraints = [*payload.constraints, f"Requests left including governance: {remaining}",
                                    str({k:v["media_type"] for k,v in runtime.inputs.items()})]
@@ -349,6 +465,21 @@ class OrchestrationNodes:
                 emit(Event.BUDGET_EXHAUSTED)
                 runtime.fail("token_budget_exhausted", "Token limit exceeded.", task.task_id)
                 break
+            if comparison:
+                try:
+                    if decision.decision != "complete_task":
+                        raise ValueError("Comparison not supplied")
+                    rows = documents.compare(observations, decision)
+                except ValueError:
+                    runtime.fail("comparison_unresolved", "The comparison lacks matching source passages.", task.task_id)
+                    break
+                findings = [c for row in rows for c in row["citations"]]
+                task.evidence_references = [o.result_id for o in observations]
+                interpretation = "\n".join(documents.render(runtime, rows))
+                runtime.research_findings.append(interpretation)
+                transition_task(task, RuntimeTaskStatus.COMPLETED)
+                emit(Event.COMPLETION_ACCEPTED, results=task.evidence_references)
+                break
             if decision.decision == "complete_task":
                 if not steps and not analysis and accepts(runtime, task, decision, self.tool_executor):
                     transition_task(task, RuntimeTaskStatus.COMPLETED)
@@ -396,6 +527,9 @@ class OrchestrationNodes:
                     emit(Event.TOOL_REJECTED, code="outside_analysis", **ids)
                     continue
                 signature = (call.tool_id, json.dumps(args, sort_keys=True))
+                if signature in rejected:
+                    emit(Event.TOOL_REJECTED, code="duplicate_invalid_proposal", **ids)
+                    continue
                 if signature in seen:
                     emit(Event.TOOL_REJECTED, code="duplicate_success", **ids)
                     continue
@@ -414,6 +548,10 @@ class OrchestrationNodes:
                 for artifact in result.artifacts:
                     emit(Event.ARTIFACT_GENERATED, artifact_id=artifact.artifact_id, **ids)
                 observations.append(self.tool_executor.observation(result))
+                if result.metadata.status == ToolExecutionStatus.SUCCEEDED:
+                    refs = runtime.task_observations.setdefault(task.task_id, [])
+                    if result.result_id not in refs:
+                        refs.append(result.result_id)
                 emit(Event.OBSERVATION_CREATED, **ids)
                 if result.metadata.status == ToolExecutionStatus.SUCCEEDED:
                     seen.add(signature)
@@ -426,9 +564,11 @@ class OrchestrationNodes:
                             break
                 if result.error:
                     code = result.error.code
+                    if code in {"invalid_arguments", "invalid_file_reference", "incompatible_file_type"}:
+                        rejected.add(signature)
                     if "budget" in code:
                         emit(Event.BUDGET_EXHAUSTED, code=code)
-                    stop = code not in {"invalid_arguments","invalid_file_reference","tool_execution_failed"}
+                    stop = code not in {"invalid_arguments","invalid_file_reference","incompatible_file_type","tool_execution_failed"}
                     if stop:
                         runtime.limitations.append(code)
                     break
@@ -474,6 +614,8 @@ class OrchestrationNodes:
         if numeric:
             task.output["numeric_findings"] = numeric
             task.output["numerical_evidence"] = numeric_candidate(collected)
+        if rows:
+            task.output["comparison"] = rows
         if findings:
             task.output["structured_summary"] = {"findings": findings}
         runtime.outputs[task.task_id] = task.output
@@ -562,6 +704,8 @@ class OrchestrationNodes:
                     runtime.report.update(report_title="Grouped analysis", executive_summary=numeric[0],
                                           evidence_references=runtime.input_file_ids + task.evidence_references,
                                           key_findings=numeric[1:], verified_conclusions=[], sections=[])
+            if runtime.document_sources and all(t.status == "completed" for t in runtime.tasks.values()):
+                runtime.report["comparison"] = runtime.tasks["compare_documents"].output["comparison"]
             if csv_steps(runtime) and all(t.status == "completed" for t in runtime.tasks.values()):
                 refs = [ref for task in runtime.tasks.values() for ref in task.evidence_references]
                 records = [self.tool_executor.results[ref] for ref in refs]
@@ -587,10 +731,10 @@ class OrchestrationNodes:
             for f in findings:
                 record = records.get(f.result_id)
                 if (not record or record.metadata.mission_id != runtime.definition.mission_id
-                        or record.metadata.status != "succeeded" or record.metadata.tool_id != "read_pdf"
+                        or record.metadata.status != "succeeded" or record.metadata.tool_id not in READERS.values()
                         or f.source_id not in runtime.inputs or record.data.get("source_id") != f.source_id
                         or not any(p["page"] == f.page and " ".join(f.finding.split()) in " ".join(p["text"].split())
-                                   for p in record.data["pages"])):
+                                   for p in documents.pages(record.data))):
                     runtime.fail("evidence_mismatch", "A PDF citation could not be confirmed.")
                     return self._state(runtime)
             reason = "Reporter output failed validation. Only source excerpts are available. Review the citations before use."
@@ -633,9 +777,13 @@ class OrchestrationNodes:
                        or mandatory_not_passed or critical_review_issue
                        or verdict != VerificationVerdict.PASSED.value)
         request = runtime.definition.input
+        # Delivery may use any completed task's trusted evidence, not only a
+        # grouped CSV result.  The dispatcher and delivery validator remain the
+        # authority for file publication.
         has_evidence = report.get("validated_research") or any(
-            r["metadata"]["tool_id"] == "group_data" and r["metadata"]["status"] == "succeeded"
-            for r in runtime.tool_results)
+            r["metadata"]["status"] == "succeeded" and r["result_id"] in {
+                ref for task in runtime.tasks.values() for ref in task.evidence_references
+            } for r in runtime.tool_results)
         resolved = False
         if complete_tasks and runtime.report is not None:
             try:
@@ -653,7 +801,13 @@ class OrchestrationNodes:
                 if structured and research:
                     # Only publish the application-rendered, page-bound candidate.
                     summaries = self.context.validated_research(runtime)
-                    if not report.get("evidence_only"):
+                    if verified.get("comparison") and not report.get("evidence_only"):
+                        rows = verified["comparison"]
+                        report.update(report_title="Document comparison", comparison=rows,
+                                      executive_summary=documents.overview(rows),
+                                      key_findings=documents.render(runtime, rows), verified_conclusions=[],
+                                      sections=[], recommendations=[])
+                    elif not report.get("evidence_only"):
                         report.update(report_title="Document Research Report",
                                       executive_summary="Findings from the supplied documents",
                                       key_findings=[s.rendered_summary for s in summaries],

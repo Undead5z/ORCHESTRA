@@ -79,8 +79,14 @@ def deliver(runtime, executor, *, partial=False):
         if not partial:
             add("Conclusion",report.get("verified_conclusions") or [s["content"] for s in report.get("sections",[])])
         add("Limitations",runtime.limitations+([] if partial else report.get("limitations",[])))
+        table = []
+        if report.get("comparison") and not report.get("evidence_only"):
+            from app.orchestration.documents import report_sections
+            sections, table = report_sections(runtime, report["comparison"])
+            if partial:
+                sections.insert(0, "Review pending\nThe mission has unresolved requirements.")
         publish(AgentRole.REPORTER,"generate_pdf_report",title="Evidence report - review pending" if partial else report["report_title"][:160],
-                sections=sections,chart_id=chart,result_ids=[r["result_id"] for r in records])
+                sections=sections,comparison_rows=table,chart_id=chart,result_ids=[r["result_id"] for r in records])
     # Recheck the registered set after all writes, including any embedded chart.
     import fitz
     from PIL import Image

@@ -2970,3 +2970,8 @@ aside .bottom {
     transition: none !important;
   }
 }
+
+/* Mission result sections remain distinct without changing card internals. */
+.resultSections { display: grid; gap: 20px; margin-top: 20px; }
+.focus .roster { margin-top: 16px; }
+@media (max-width: 640px) { .resultSections { gap: 16px; margin-top: 16px; } .focus .roster { margin-top: 14px; } }

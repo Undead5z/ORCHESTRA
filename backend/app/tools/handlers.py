@@ -137,6 +137,16 @@ def pdf_report(ws,mission,args):
         if sep:
             story.append(paragraph(heading,13,"#007A78",True))
         story.append(paragraph(body if sep else heading))
+        if heading == "Executive summary" and args.get("comparison_rows"):
+            from reportlab.platypus import Table, TableStyle
+            story.append(paragraph("Requirements and progress comparison", 13, "#007A78", True))
+            table = Table([[paragraph(cell, 9, bold=True) for cell in ("Requirement / source", "Related evidence", "Status")]]
+                          + [[paragraph(cell, 9) for cell in row] for row in args["comparison_rows"]],
+                          colWidths=[205, 215, 88], repeatRows=1, splitInRow=1)
+            table.setStyle(TableStyle([("BACKGROUND", (0,0), (-1,0), HexColor("#DAEEEC")),
+                                       ("VALIGN", (0,0), (-1,-1), "TOP"),
+                                       ("GRID", (0,0), (-1,-1), 0.4, HexColor("#BCCBD0"))]))
+            story.extend([table, Spacer(1, 14)])
     if args.get("chart_id"):
         chart_ref=ws.verify_artifact(mission,args["chart_id"])
         if chart_ref.media_type!="image/png":

@@ -5,6 +5,7 @@ import json, threading, time
 from app.schemas.tools import ToolExecutionMetadata, ToolExecutionStatus, ToolError, TrustedToolResult, ToolInvocation
 from app.services.workspace_service import WorkspaceService, WorkspaceError, InputIntegrityError, ArtifactIntegrityError
 from app.tools.registry import ToolRegistry
+from app.tools.compatibility import compatible
 from app.schemas.tasks import TrustedToolObservation
 from pydantic import ValidationError
 class OutputValidationFailure(Exception): pass
@@ -52,6 +53,10 @@ class ToolExecutor:
             if invocation.agent_role not in spec.roles: raise PermissionError("Tool unauthorized for agent role.")
             arguments=spec.input_model.model_validate(invocation.arguments).model_dump()
             sources=[arguments[key] for key in ("file_id", "artifact_id") if key in arguments]
+            if arguments.get("file_id"):
+                path = self.workspace.resolve(invocation.mission_id, arguments["file_id"])
+                if not compatible(invocation.tool_id, path.suffix.lower()):
+                    raise ResourceError("incompatible_file_type")
             chart_rows = None
             if invocation.tool_id == "generate_comparison_chart" and arguments.get("result_id"):
                 group = self.results.get(arguments["result_id"])
@@ -104,7 +109,8 @@ class ToolExecutor:
                 artifacts=self.workspace.publish_invocation(invocation.invocation_id)
                 status=ToolExecutionStatus.SUCCEEDED
                 return register()
-        except ResourceError as exc: data={}; artifacts=[]; error=ToolError(code=exc.code,message="Tool execution rejected by trusted resource controls."); status=ToolExecutionStatus.FAILED if exc.code in {"cancelled","mission_deadline_exceeded","tool_deadline_exceeded"} else ToolExecutionStatus.REJECTED
+        except ResourceError as exc: data={}; artifacts=[]; error=ToolError(code=exc.code,message=("Use read_pdf for PDF, read_text for text or Markdown, and dataset tools only for CSV."
+                if exc.code == "incompatible_file_type" else "Tool execution rejected by trusted resource controls.")); status=ToolExecutionStatus.FAILED if exc.code in {"cancelled","mission_deadline_exceeded","tool_deadline_exceeded"} else ToolExecutionStatus.REJECTED
         except KeyError: error=ToolError(code="unknown_tool",message="Unknown tool identifier.")
         except PermissionError as exc:error=ToolError(code="unauthorized_tool",message=str(exc))
         except ValidationError: error=ToolError(code="invalid_arguments",message="Tool arguments failed schema validation.")

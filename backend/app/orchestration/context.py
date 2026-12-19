@@ -1,6 +1,7 @@
 """Role-scoped context construction; no unbounded transcript forwarding."""
 from __future__ import annotations
 import re
+from app.tools.compatibility import compatible, document_comparison, READERS
 from app.schemas.tasks import ExecutionInput, ManagerInput, TaskDefinition, ToolDefinition, ToolExecutionResult
 
 class MissionContextBuilder:
@@ -36,6 +37,12 @@ class MissionContextBuilder:
                 mapping[role] = [name for name in tools if name in readers or
                                  "file_id" not in self.tool_registry.get(name).input_model.model_fields
                                  and name != "list_input_files"]
+        if document_comparison(runtime):
+            readers = {READERS[fmt] for fmt in formats}
+            mapping = {"researcher": sorted(readers.intersection(mapping.get("researcher", [])))}
+        elif formats:
+            mapping = {role: [tool for tool in tools if any(compatible(tool, fmt) for fmt in formats)]
+                       for role, tools in mapping.items()}
         for tool in sorted({name for tools in mapping.values() for name in tools}):
             capabilities.extend([tool, "tool:"+tool])
         source_ids.extend(runtime.input_file_ids)
@@ -107,6 +114,18 @@ class MissionContextBuilder:
 
     def execution_input(self, runtime, task: TaskDefinition):
         from app.schemas.agents import AgentRole
+        from app.tools.compatibility import compatible
+        scopes = [*task.dependencies, task.task_id]
+        # Dispatcher-owned task observations are the only same-task evidence
+        # forwarded to the next decision; cross-task records remain excluded.
+        observed = set(getattr(runtime, "task_observations", {}).get(task.task_id, []))
+        dependency_refs = {ref for dependency in task.dependencies
+                           for ref in runtime.tasks[dependency].evidence_references}
+        trusted = [item for item in self.results(runtime, scopes)
+                   if item.trusted and item.output_reference in observed | dependency_refs]
         declared_tools = self.tools(AgentRole.EXECUTOR) if self.tool_registry else []
-        trusted = self.results(runtime, task.dependencies)
-        return ExecutionInput(assigned_task=task, mission_objective=runtime.definition.input.objective, available_tools=declared_tools, input_references=runtime.input_file_ids, prior_research_findings=runtime.research_findings, existing_tool_results=trusted, constraints=runtime.definition.input.constraints + ["Propose only listed tools and opaque registered input identifiers."])
+        formats = {item["media_type"] for item in runtime.inputs.values()}
+        if formats:
+            declared_tools = [tool for tool in declared_tools
+                              if any(compatible(tool.tool_id, fmt) for fmt in formats)]
+        return ExecutionInput(assigned_task=task, mission_objective=runtime.definition.input.objective, available_tools=declared_tools, input_references=runtime.input_file_ids, prior_research_findings=runtime.research_findings, existing_tool_results=trusted, constraints=runtime.definition.input.constraints + ["Propose only listed compatible tools and opaque registered input identifiers. Reuse successful observations; never repeat a completed operation."])

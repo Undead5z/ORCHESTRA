@@ -902,6 +902,7 @@ function Findings({ r }: { r: Result }) {
           />
         ))}
       </div>
+      <div className="resultSections">
       <Explorer r={r} />
       {report && (
         <Disclosure
@@ -927,6 +928,7 @@ function Findings({ r }: { r: Result }) {
           ))}
         </Disclosure>
       )}
+      </div>
     </>
   );
 }

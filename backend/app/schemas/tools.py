@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 from math import isfinite
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.schemas.agents import AgentRole
@@ -59,6 +59,7 @@ class GenerateComparisonChartArgs(GenerateChartArgs):
     result_id: str | None = Field(default=None, pattern=r"^result_[0-9a-f]{32}$")
     aggregate: Literal['sum','mean','max','min','count'] | None = None
 class GeneratePdfReportArgs(StrictModel):
+    comparison_rows: list[Annotated[list[str], Field(min_length=3, max_length=3)]] = Field(default_factory=list, max_length=100)
     chart_id: str | None = Field(default=None, pattern=r"^artifact_[0-9a-f]{32}$")
     result_ids: list[str] = Field(default_factory=list,max_length=100)
     title: str=Field(min_length=1,max_length=160); sections: list[str]=Field(min_length=1,max_length=50)
