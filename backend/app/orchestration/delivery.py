@@ -53,7 +53,7 @@ def deliver(runtime, executor, *, partial=False):
         else:
             add("Executive summary",[report["executive_summary"]])
             add("Key findings",report.get("key_findings"))
-        add("Evidence",[f"{c['source_id']} Page {c['page']}: {c['finding']}"
+        add("Evidence",[f"{c['source_id']} Page {c['page']}: {c['finding']} [{c['result_id']}]"
                         for summary in report.get("validated_research",[]) for c in summary["findings"]])
         if not partial and not report.get("validated_research"):
             add("Research",runtime.research_findings)

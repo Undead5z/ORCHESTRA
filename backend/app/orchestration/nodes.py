@@ -10,6 +10,7 @@ from app.core.llm import LLMClient, LLMError, request_meter
 from app.core.exceptions import AgentExecutionException
 from app.services.workspace_service import WorkspaceError
 from app.orchestration.governance import review_objective, reconcile
+from app.orchestration.csv_steps import csv_steps, recap
 from app.orchestration.numeric import candidate as numeric_candidate, verify_numbers, assessment, render
 from app.orchestration.requirements import accepts, covers, required_tools, grouped_analysis, grouped_findings
 from app.schemas.events import MissionEventType as Event
@@ -93,7 +94,19 @@ class OrchestrationNodes:
             runtime.fail("mission_timeout", "Mission deadline exceeded.", task_id)
             return None
         if result.metadata.status == ExecutionStatus.FAILED or result.output is None:
-            runtime.event(MissionEventType.AGENT_FAILED, f"{role.value} agent failed.", agent_role=role, task_id=task_id, metadata={"code": result.error.code if result.error else "agent_error"})
+            metadata = {"code": result.error.code if result.error else "agent_error"}
+            if metadata["code"] == "invalid_report":
+                diagnostics = {
+                    "unknown source": "Unknown source reference",
+                    "unavailable artifact": "Unavailable artifact reference",
+                    "verification limitations": "Missing verification limitations",
+                }
+                metadata["diagnostic"] = next(
+                    (label for token, label in diagnostics.items() if token in result.error.message),
+                    "Report schema validation failed",
+                )
+            runtime.event(MissionEventType.AGENT_FAILED, f"{role.value} agent failed.",
+                          agent_role=role, task_id=task_id, metadata=metadata)
             return result
         runtime.event(MissionEventType.AGENT_COMPLETED, f"{role.value} agent completed.", agent_role=role, task_id=task_id, metadata={"duration_seconds": result.metadata.duration_seconds})
         return result
@@ -135,6 +148,9 @@ class OrchestrationNodes:
             analysis = grouped_analysis(runtime)
             if analysis and proposal.assigned_agent == AgentRole.EXECUTOR and not proposal.operations:
                 proposal.required_capabilities = list(analysis)
+            steps = csv_steps(runtime)
+            if steps and proposal.assigned_agent == AgentRole.EXECUTOR:
+                proposal.required_capabilities = list(dict(steps))
             redundant = set()
             if fmt == ".pdf" and "read_pdf" in required_tools(proposal):
                 redundant.add("read_text")
@@ -228,6 +244,11 @@ class OrchestrationNodes:
         analysis = grouped_analysis(runtime) if (
             role == AgentRole.EXECUTOR and len(runtime.tasks) == 1 and not task.definition.operations
         ) else None
+        steps = csv_steps(runtime)
+        completed_steps = []
+        if steps and (role != AgentRole.EXECUTOR or len(runtime.tasks) != 1):
+            runtime.fail("invalid_plan", "This CSV workflow requires a single Executor task.")
+            return self._state(runtime)
         collected = {}
         numeric = None
         seen = set()
@@ -283,6 +304,14 @@ class OrchestrationNodes:
                                            "The application handles delivery and ranking.")
                 payload.available_tools = [t for t in tools if t.tool_id in analysis]
                 payload.outstanding_tools = list(missing)
+            if steps:
+                name, arguments = steps[len(completed_steps)]
+                if name == "export_csv":
+                    arguments["file_id"] = completed_steps[-1].artifacts[0].artifact_id
+                payload.operations_covered = False
+                payload.outstanding_tools = [name]
+                payload.available_tools = [t for t in tools if t.tool_id == name]
+                payload.constraints.append(f"Request this operation only: {name} {arguments}.")
             metrics.agent_calls += 1
             emit(Event.AGENT_STARTED)
             emit(Event.WORKER_REQUESTED)
@@ -311,7 +340,7 @@ class OrchestrationNodes:
                 runtime.fail("token_budget_exhausted", "Token limit exceeded.", task.task_id)
                 break
             if decision.decision == "complete_task":
-                if not analysis and accepts(runtime, task, decision, self.tool_executor):
+                if not steps and not analysis and accepts(runtime, task, decision, self.tool_executor):
                     transition_task(task, RuntimeTaskStatus.COMPLETED)
                     task.evidence_references = decision.evidence_references
                     interpretation = decision.outcome
@@ -348,6 +377,14 @@ class OrchestrationNodes:
                     args = spec.input_model.model_validate(call.arguments).model_dump()
                 except ValidationError:
                     args = None
+                if steps:
+                    try:
+                        expected = spec.input_model.model_validate(arguments).model_dump() if call.tool_id == name else None
+                    except ValidationError:
+                        expected = None
+                if steps and (expected is None or args != expected):
+                    emit(Event.TOOL_REJECTED, code="outside_analysis", **ids)
+                    continue
                 signature = (call.tool_id, json.dumps(args, sort_keys=True))
                 if signature in seen:
                     emit(Event.TOOL_REJECTED, code="duplicate_success", **ids)
@@ -370,6 +407,9 @@ class OrchestrationNodes:
                 emit(Event.OBSERVATION_CREATED, **ids)
                 if result.metadata.status == ToolExecutionStatus.SUCCEEDED:
                     seen.add(signature)
+                    if steps:
+                        completed_steps.append(result)
+                        break
                     if analysis:
                         collected[call.tool_id] = result
                         if collected.keys() == analysis.keys():
@@ -383,6 +423,12 @@ class OrchestrationNodes:
                         runtime.limitations.append(code)
                     break
             if not active() or stop:
+                break
+            if steps and len(completed_steps) == len(steps):
+                task.evidence_references = [r.result_id for r in completed_steps]
+                interpretation = "\n".join(recap(completed_steps))
+                transition_task(task, RuntimeTaskStatus.COMPLETED)
+                emit(Event.COMPLETION_ACCEPTED, results=task.evidence_references)
                 break
             if analysis and collected.keys() == analysis.keys():
                 refs = [r.result_id for r in collected.values()]
@@ -503,11 +549,44 @@ class OrchestrationNodes:
                     runtime.report.update(report_title="Grouped analysis", executive_summary=numeric[0],
                                           evidence_references=runtime.input_file_ids + task.evidence_references,
                                           key_findings=numeric[1:], verified_conclusions=[], sections=[])
+            if csv_steps(runtime) and all(t.status == "completed" for t in runtime.tasks.values()):
+                refs = [ref for task in runtime.tasks.values() for ref in task.evidence_references]
+                records = [self.tool_executor.results[ref] for ref in refs]
+                lines = recap(records)
+                runtime.report.update(report_title="Dataset results", executive_summary=lines[0],
+                    key_findings=lines, sections=[], verified_conclusions=[], recommendations=[],
+                    evidence_references=runtime.input_file_ids + refs, artifact_references=[
+                        a.artifact_id for r in records if r.metadata.tool_id == "export_csv" for a in r.artifacts])
             summaries = self.context.validated_research(runtime)
             if summaries:
                 runtime.report["validated_research"] = [s.model_dump(mode="json") for s in summaries]
             runtime.event(MissionEventType.REPORTING_COMPLETED, "Reporting completed.")
-        elif runtime.failure is None and not runtime.cancellation.requested: runtime.fail("reporting_failed", "Reporting failed.")
+        elif runtime.failure is None and not runtime.cancellation.requested:
+            summaries = self.context.validated_research(runtime)
+            if not (summaries and result and result.error and result.error.code == "invalid_report"):
+                runtime.fail("reporting_failed", "Reporting failed. Review the execution log and retry.")
+                return self._state(runtime)
+            findings = [f for summary in summaries for f in summary.findings]
+            if not findings:
+                runtime.fail("reporting_failed", "No validated findings available for an evidence report.")
+                return self._state(runtime)
+            records = self.tool_executor.results
+            for f in findings:
+                record = records.get(f.result_id)
+                if (not record or record.metadata.mission_id != runtime.definition.mission_id
+                        or record.metadata.status != "succeeded" or record.metadata.tool_id != "read_pdf"
+                        or f.source_id not in runtime.inputs or record.data.get("source_id") != f.source_id
+                        or not any(p["page"] == f.page and " ".join(f.finding.split()) in " ".join(p["text"].split())
+                                   for p in record.data["pages"])):
+                    runtime.fail("evidence_mismatch", "A PDF citation could not be confirmed.")
+                    return self._state(runtime)
+            reason = "Reporter output failed validation. Only source excerpts are available. Review the citations before use."
+            runtime.report = dict(report_title="Evidence report · Review pending", executive_summary=reason,
+                methodology="Page excerpts checked against extraction records.", completion_status="partial",
+                sections=[], verified_conclusions=[], recommendations=[], artifact_references=[],
+                key_findings=[f.finding for f in findings], limitations=[], unverified_findings=[reason],
+                evidence_references=list(dict.fromkeys(ref for f in findings for ref in (f.source_id, f.result_id))),
+                validated_research=[s.model_dump(mode="json") for s in summaries], evidence_only=True)
         return self._state(runtime)
 
     def finalize(self, state: GraphState) -> GraphState:

@@ -79,7 +79,20 @@ class MissionService:
                    for item in runtime.tool_results if item["metadata"]["status"] == "succeeded"
                    and item["metadata"]["tool_id"] in {"calculate","calculate_statistics","group_data"}]
         from app.orchestration.governance import operations
-        return MissionResult(operations=operations(runtime), tool_executions=self.workspace.budgets.get(mission_id,{}).get("executions",0),
+        from app.orchestration.context import MissionContextBuilder
+        tools = []
+        for item in runtime.tool_results:
+            meta = item["metadata"]
+            tools.append(dict(id=item["result_id"], tool=meta["tool_id"], agent=meta["agent_role"],
+                duration=meta["duration_seconds"], status=meta["status"], task=meta["task_id"],
+                arguments={k:v for k,v in meta["validated_arguments"].items()
+                           if k in {"file_id","column","group_by","operation","start_page","end_page","artifact_id","operations","x","y"}},
+                output=item["data"], error=(item.get("error") or {}).get("code")))
+        evidence = dict(tools=tools, sources={k:v["filename"] for k,v in runtime.inputs.items()},
+            findings=[f.model_dump(mode="json") for s in MissionContextBuilder.validated_research(runtime) for f in s.findings],
+            checks=(runtime.verification or {}).get("checks", []),
+            requested=runtime.definition.input.pdf_report or runtime.definition.input.comparison_chart)
+        return MissionResult(evidence=evidence, operations=operations(runtime), tool_executions=self.workspace.budgets.get(mission_id,{}).get("executions",0),
             numerical_results=numbers,verification_verdict=(runtime.verification or {}).get("verdict"),
             review_verdict=(runtime.critic or {}).get("verdict"),
             mission_id=mission_id, status=runtime.status, summary=MissionSummary(created_at=runtime.definition.created_at,

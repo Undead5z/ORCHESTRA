@@ -11,7 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AgentExecutionException
-from app.core.llm import LLMClient, LLMError, StructuredLLMResponse
+from app.core.llm import LLMClient, LLMError, LLMStructuredOutputError, StructuredLLMResponse
 from app.schemas.agents import (
     AgentCapability,
     AgentConfiguration,
@@ -106,6 +106,8 @@ class BaseAgent(Generic[InputT, OutputT]):
             )
         except Exception as exc:
             error = self._safe_error(exc)
+            if self.role.value == "reporter" and isinstance(exc, LLMStructuredOutputError):
+                error = AgentError(code="invalid_report", message=str(exc), retryable=False)
             logger.warning("Agent %s failed with %s", self.agent_id, error.code)
             completed_at = datetime.now(timezone.utc)
             return AgentExecutionResult(

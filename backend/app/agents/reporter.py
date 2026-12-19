@@ -23,6 +23,40 @@ class ReportingAgent(BaseAgent[ReportingInput, ReportingOutput]):
     model_setting_name = "reporting_model"
     max_tokens_setting_name = "reporting_max_output_tokens"
 
+    def response_contract(self, payload):
+        if not payload.validated_research:
+            return super().response_contract(payload)
+        from pydantic import model_validator
+        from pydantic_core import PydanticCustomError
+
+        # Validate semantic constraints inside the existing metered retry loop.
+        class CitedReport(ReportingOutput):
+            @model_validator(mode="after")
+            def enforce_sources(report):
+                verification = payload.verification_results
+                if (verification.verdict != VerificationVerdict.PASSED
+                        and not any(s.strip() for s in report.limitations + report.unverified_findings)):
+                    # The verifier owns these restrictions even if the model omits them.
+                    report.completion_status = "partial"
+                    report.verified_conclusions = []
+                    report.unverified_findings = [
+                        f"Verification {verification.verdict.value}: {verification.verification_summary}",
+                        *verification.unverified_claims, *verification.failed_checks,
+                        *verification.required_additional_verification,
+                    ]
+                try:
+                    self.validate_output(report, payload)
+                except AgentExecutionException as exc:
+                    raise PydanticCustomError("report_contract", exc.message) from None
+                report.evidence_references = list(dict.fromkeys([
+                    *report.evidence_references,
+                    *(ref for summary in payload.validated_research for finding in summary.findings
+                      for ref in (finding.source_id, finding.result_id)),
+                ]))
+                return report
+
+        return CitedReport
+
     def validate_output(self, output: ReportingOutput, payload: ReportingInput) -> None:
         if payload.checked_analysis:
             # Numerical publication takes its title, references and findings

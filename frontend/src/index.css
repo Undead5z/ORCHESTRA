@@ -2004,12 +2004,6 @@ details summary:hover {
   margin-block: 20px;
   overflow-wrap: anywhere;
 }
-.permissions h3 {
-  color: var(--shine);
-}
-.permissions p {
-  margin: 6px 0;
-}
 .preferences .panel {
   margin: 0;
   padding: var(--space);
@@ -2623,29 +2617,83 @@ aside .bottom {
   background: var(--tint);
 }
 .permissions.panel {
-  display: grid;
-  grid-template-columns: 2fr 3fr;
-  gap: 24px;
+  padding: 20px;
+  background: var(--card);
+  border-color: color-mix(in srgb, var(--gold) 20%, var(--line));
   animation: enter 0.32s;
   margin-bottom: clamp(28px, 3vw, 46px);
 }
-.permissions h3,
+.agentIntro {
+  display: flex;
+  gap: 20px;
+}
+.agentEmblem {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 80px;
+  height: 80px;
+  border-radius: 16px;
+  background: var(--tint);
+}
+.agentEmblem svg {
+  width: 36px;
+  height: 36px;
+  color: var(--gold);
+}
+.agentIntro h3 {
+  font-size: 23px;
+  color: var(--gold);
+  margin: 5px 0 10px;
+}
+.roleTitle,
+.permissions dt {
+  color: var(--dim);
+  font-size: 17px;
+}
+.agentIntro p {
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 19px;
+  margin: 10px 0;
+}
+.agentIntro ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.agentIntro li {
+  font-size: 14px;
+  font-weight: 650;
+  padding: 2px 9px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.permissions dl {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.permissions dd {
+  font-weight: 650;
+  font-size: 19px;
+}
 .limits h3,
 .limits > div {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.permissions > div + div {
-  border-left: 1px solid var(--line);
-  padding-left: 24px;
-}
 .permissionsList {
   display: flex;
-  gap: 6px;
   flex-wrap: wrap;
-  margin-top: 8px;
-  color: var(--dim);
+  gap: 6px;
+}
+.permissionsList:has(code) {
+  margin-top: 6px;
 }
 .permissionsList code {
   padding: 3px 8px;
@@ -2742,13 +2790,42 @@ aside .bottom {
 }
 @media (max-width: 760px) {
   .permissions.panel {
-    grid-template-columns: 1fr;
-    gap: 14px;
+    padding: 16px;
   }
-  .permissions > div + div {
-    border-left: none;
-    border-top: 1px solid var(--line);
-    padding: 14px 0 0;
+  .agentIntro {
+    gap: 12px;
+  }
+  .agentEmblem {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+  }
+  .agentEmblem svg {
+    width: 24px;
+    height: 24px;
+  }
+  .agentIntro h3 {
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  .agentIntro p,
+  .permissions dd {
+    font-size: 16px;
+  }
+  .roleTitle,
+  .permissions dt {
+    font-size: 14px;
+  }
+  .agentIntro ul {
+    gap: 5px;
+  }
+  .agentIntro li {
+    font-size: 12px;
+  }
+  .permissions dl {
+    grid-template-columns: 1fr;
+    margin-top: 16px;
+    padding-top: 16px;
   }
   .history .searchField,
   .filters .searchField {
@@ -2775,5 +2852,121 @@ aside .bottom {
 @media (max-width: 520px) {
   .filters .choice {
     flex-basis: 100%;
+  }
+}
+
+.disclosure,
+.sample,
+.trace {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.disclosure > button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  text-align: left;
+  justify-content: start;
+  gap: 1rem;
+  padding: 1rem;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  white-space: normal;
+  height: auto;
+}
+.disclosure > button:hover,
+.disclosure button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--shine);
+}
+.disclosure svg,
+.downloads h3 svg,
+.sample a {
+  color: var(--gold);
+}
+.disclosure small {
+  display: block;
+  font-weight: 400;
+  margin-top: 0.25rem;
+}
+.disclosure > button svg:last-child {
+  transition: transform 0.25s;
+}
+.disclosure > button[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.disclosure > div {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.25s;
+}
+.disclosure > div[inert] {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.25s,
+    visibility 0s 0.25s;
+}
+.disclosure > div > div {
+  overflow: hidden;
+}
+.disclosureBody,
+.sample,
+.trace {
+  padding: clamp(0.8rem, 2vw, 1.4rem);
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.sample,
+.trace,
+.trace .disclosure {
+  background: var(--base);
+}
+.sample a,
+.sample h3,
+.downloads h3 {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+.sample a {
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+.sample button {
+  justify-self: start;
+}
+.disclosure pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.82rem;
+  max-height: 24rem;
+  overflow: auto;
+}
+.disclosure code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.downloads article:only-child {
+  grid-column: 1/-1;
+}
+.downloads article {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.downloads .disclosure {
+  margin-top: 1rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .disclosure > div,
+  .disclosure > button svg:last-child {
+    transition: none !important;
   }
 }

@@ -11,6 +11,7 @@ import {
   useParams,
 } from "react-router-dom";
 import {
+  GitFork,
   Network,
   ArrowRight,
   LayoutDashboard,
@@ -36,7 +37,7 @@ import {
 import { api, useLoad, active, type Mission } from "@/services/api";
 import { Create, Workspace } from "./Mission";
 
-import { roles } from "./roles";
+import { roles, profiles } from "./roles";
 const nav = [
   ["/dashboard", "Mission Control", LayoutDashboard],
   ["/new", "Create Mission", Plus],
@@ -159,6 +160,7 @@ function Agents() {
   const [chosen, select] = useState(0);
   const c = useLoad(api.caps);
   const [name, Icon, description] = roles[chosen];
+  const [roleTitle, skills, responsibility] = profiles[name];
   const permissions = c.data?.tools.filter((t) =>
     t.roles.includes(name.toLowerCase()),
   );
@@ -192,27 +194,45 @@ function Agents() {
         ))}
       </div>
       <div className="panel permissions" key={name} aria-live="polite">
-        <div>
-          <h3>
-            <Icon />
-            {name}
-          </h3>
-          <p>{description}</p>
-        </div>
-        <div>
-          <strong>Tool permissions</strong>
-          <div className="permissionsList">
-            {permissions?.length
-              ? permissions.map((t) => (
-                  <code key={t.id} title={descriptions[t.id]}>
-                    {t.id}
-                  </code>
-                ))
-              : permissions
-                ? "No direct tools"
-                : "Unavailable"}
+        <div className="agentIntro">
+          <span className="agentEmblem" aria-hidden>
+            {name === "Manager" ? (
+              <GitFork style={{ rotate: "180deg" }} />
+            ) : (
+              <Icon />
+            )}
+          </span>
+          <div>
+            <h3>{name} Agent</h3>
+            <div className="roleTitle">{roleTitle}</div>
+            <p>{description}</p>
+            <ul>
+              {skills.map((skill) => (
+                <li key={skill}>{skill}</li>
+              ))}
+            </ul>
           </div>
         </div>
+        <dl>
+          <div>
+            <dt>Tool permission</dt>
+            <dd className="permissionsList">
+              {permissions?.length
+                ? permissions.map((t) => (
+                    <code key={t.id} title={descriptions[t.id]}>
+                      {t.id}
+                    </code>
+                  ))
+                : permissions
+                  ? "No direct tools"
+                  : "Unavailable"}
+            </dd>
+          </div>
+          <div>
+            <dt>Responsibility</dt>
+            <dd>{responsibility}</dd>
+          </div>
+        </dl>
       </div>
       <div className="registryHead">
         <div>

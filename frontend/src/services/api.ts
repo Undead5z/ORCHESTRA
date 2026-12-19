@@ -49,9 +49,10 @@ type Activity = {
   event_type: string;
   agent_role?: string;
   task_id?: string;
-  metadata: { tool_id?: string; code?: string };
+  metadata: { diagnostic?: string; tool_id?: string; code?: string };
 };
 type Report = {
+  evidence_only?: boolean;
   unresolved?: string[];
   review_warnings?: string[];
   numbers_checked?: boolean;
@@ -89,6 +90,35 @@ export type Result = {
   tool_executions: number;
   review_verdict?: string;
   verification_verdict?: string;
+  evidence?: {
+    requested: boolean;
+    sources: Record<string, string>;
+    findings: {
+      source_id: string;
+      result_id: string;
+      page: number;
+      finding: string;
+    }[];
+    tools: {
+      id: string;
+      tool: string;
+      agent: string;
+      duration: number | null;
+      status: string;
+      task: string;
+      arguments: Record<string, unknown>;
+      output: Record<string, unknown>;
+      error?: string;
+    }[];
+    checks: {
+      check_id: string;
+      description: string;
+      observed_result: string;
+      verification_method: string;
+      mandatory: boolean;
+      status: string;
+    }[];
+  };
   numerical_results: {
     tool: string;
     result_id: string;

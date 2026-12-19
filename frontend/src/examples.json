@@ -1,0 +1,63 @@
+[
+  {
+    "title": "Sales analysis",
+    "description": "Compare revenue and rank products.",
+    "files": [
+      "sales_demo.csv"
+    ],
+    "objective": "Inspect the supplied sales dataset, calculate total revenue, determine revenue by product and identify the highest-revenue product using actual tool results.",
+    "pdf": true,
+    "chart": true
+  },
+  {
+    "title": "PDF research",
+    "description": "Trace findings to the original pages.",
+    "files": [
+      "research_demo.pdf"
+    ],
+    "objective": "Read the supplied PDF, identify the key findings and provide an accurate structured summary with source and page references.",
+    "pdf": true,
+    "chart": false
+  },
+  {
+    "title": "Student performance",
+    "description": "Compare subject means and rank students.",
+    "files": [
+      "student_performance.csv"
+    ],
+    "objective": "Calculate mean marks by subject and separately by student. Identify the highest-ranked student by mean marks. Chart the subject means and generate a PDF report.",
+    "pdf": true,
+    "chart": true
+  },
+  {
+    "title": "Monthly expenses",
+    "description": "Rank April spending categories in INR.",
+    "files": [
+      "monthly_expenses.csv"
+    ],
+    "objective": "Calculate total amount and amount by category. Identify the highest-spending category and generate a comparison chart and PDF report.",
+    "pdf": true,
+    "chart": true
+  },
+  {
+    "title": "Dataset cleaning",
+    "description": "Remove duplicate and incomplete contacts.",
+    "files": [
+      "dirty_dataset.csv"
+    ],
+    "objective": "Inspect the CSV and count missing values. Remove exact duplicates, trim name and city, then drop rows missing email. Export the cleaned CSV and summarize the changes.",
+    "pdf": false,
+    "chart": false
+  },
+  {
+    "title": "Project research",
+    "description": "Compare requirements with progress across two PDFs.",
+    "files": [
+      "project_requirements.pdf",
+      "project_progress.pdf"
+    ],
+    "objective": "Read both PDFs. Compare project requirements with progress. Identify completed and outstanding requirements. Cite each document and page for each finding and generate a consolidated PDF report.",
+    "pdf": true,
+    "chart": false
+  }
+]

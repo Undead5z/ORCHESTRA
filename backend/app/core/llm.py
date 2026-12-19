@@ -368,8 +368,15 @@ class LLMClient:
                         total_tokens=self._sum_usage(responses, "total_tokens"),
                         duration_seconds=sum(item.duration_seconds for item in responses),
                     )
-            except ValidationError:
+            except ValidationError as exc:
                 last_error = "JSON did not validate against the required schema"
+                if response_model.__name__ == "CitedReport":
+                    issue = exc.errors(include_input=False, include_context=False)[0]
+                    field = next(iter(issue["loc"]), None)
+                    if issue["type"] == "report_contract":
+                        last_error = issue["msg"]
+                    elif field in response_model.model_fields:
+                        last_error += " (check " + field + ")"
             except LLMResponseError as exc:
                 last_error = str(exc)
                 diagnostic = exc.diagnostic or diagnostic

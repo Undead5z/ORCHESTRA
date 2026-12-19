@@ -1,3 +1,15 @@
+import { Disclosure } from "./Disclosure";
+import {
+  Library,
+  Search,
+  ChartColumn,
+  BookOpen,
+  GraduationCap,
+  Wallet,
+  Brush,
+  Files,
+} from "lucide-react";
+import samples from "./examples.json";
 import { SearchField } from "./Controls";
 import { Sculpture } from "./Studio";
 import { roles } from "./roles";
@@ -54,6 +66,11 @@ function explanation(text: string) {
 }
 const size = (n: number) =>
   n >= 1048576 ? (n / 1048576).toFixed(2) + " MB" : Math.ceil(n / 1024) + " KB";
+const urls = import.meta.glob("../../demo/*.{csv,pdf}", {
+  eager: true,
+  query: "?url&no-inline",
+  import: "default",
+}) as Record<string, string>;
 const examples = {
   product:
     "Calculate total revenue and revenue by product. Identify the highest-revenue product.",
@@ -293,6 +310,58 @@ export function Create() {
           {busy || (id ? "Retry mission" : "Start mission")}
         </button>
       </div>
+      <Disclosure
+        title="Demo Library"
+        hint="Choose an objective, download its samples and attach them above."
+        icon={Library}
+        initial
+      >
+        <div className="grid2">
+          {samples.map((item, i) => {
+            const Icon = [
+              ChartColumn,
+              BookOpen,
+              GraduationCap,
+              Wallet,
+              Brush,
+              Files,
+            ][i];
+            return (
+              <article className="sample" key={item.title}>
+                <h3>
+                  <Icon /> {item.title}
+                </h3>
+                <p>{item.description}</p>
+                <small>
+                  Output · {item.pdf ? "PDF" : "Cleaned CSV"}
+                  {item.chart ? " + PNG" : ""}
+                </small>
+                {item.files.map((file) => (
+                  <a
+                    key={file}
+                    download={file}
+                    href={urls["../../demo/" + file]}
+                  >
+                    <Download /> {file}
+                  </a>
+                ))}
+                <button
+                  type="button"
+                  disabled={!!id || !!busy}
+                  onClick={() => {
+                    edit(item.objective);
+                    report(item.pdf);
+                    compare(item.chart);
+                    document.getElementById("goal")?.focus();
+                  }}
+                >
+                  Use example
+                </button>
+              </article>
+            );
+          })}
+        </div>
+      </Disclosure>
     </form>
   );
 }
@@ -391,15 +460,36 @@ export function Workspace({ id, results }: { id: string; results: boolean }) {
           ))}
         </div>
       </section>
+      {end && ["failed", "partially_completed"].includes(r.status) && (
+        <section className="panel">
+          <h3>What needs attention</h3>
+          {r.tasks
+            .filter((t) => t.status === "completed")
+            .map((t) => (
+              <p key={t.definition.task_id}>
+                Completed · {t.definition.description}
+              </p>
+            ))}
+          {r.events
+            .filter((e) => e.event_type === "agent_failed")
+            .slice(-1)
+            .map((e) => (
+              <p key={e.sequence}>
+                Last agent failure · {e.agent_role} ·{" "}
+                {e.metadata.diagnostic ||
+                  explanation(e.metadata.code || e.summary)}
+              </p>
+            ))}
+          <p>
+            {r.report?.evidence_only
+              ? "Evidence report only. Check the cited pages and retry reporting in a new mission."
+              : "Review the execution log and check that your files cover every requested step before retrying."}
+          </p>
+        </section>
+      )}
       {(error || r.failure) && (
         <div className="warning">
           {error || explanation(r.failure?.message ?? "")}
-        </div>
-      )}
-      {r.status === "partially_completed" && (
-        <div className="warning">
-          Review pending. Validated evidence or files may be available even
-          though some requirements remain unresolved.
         </div>
       )}
       {show ? (
@@ -568,6 +658,127 @@ function Timeline({ events }: { events: Result["events"] }) {
     </section>
   );
 }
+function Explorer({ r }: { r: Result }) {
+  const e = r.evidence,
+    citations =
+      e?.findings ??
+      r.report?.validated_research?.flatMap((s) => s.findings) ??
+      [];
+  const [view, select] = useState(citations.length ? 1 : 0);
+  return (
+    <Disclosure
+      title="Evidence Explorer"
+      icon={Search}
+      hint="Tool results, source citations and verification checks"
+      initial
+    >
+      <div className="row">
+        {["Tool results", "Source citations", "Verification checks"].map(
+          (name, i) => (
+            <button
+              key={name}
+              aria-pressed={view === i}
+              onClick={() => select(i)}
+            >
+              {name}
+            </button>
+          ),
+        )}
+      </div>
+      {view === 0 &&
+        (e?.tools.length ? (
+          e.tools.map((t) => (
+            <article className="trace" key={t.id}>
+              <div className="between">
+                <strong>{t.tool.replaceAll("_", " ")}</strong>
+                <Badge s={t.status} />
+              </div>
+              <small>
+                {t.agent} · {t.task}{" "}
+                {t.duration != null && " · " + t.duration.toFixed(3) + " s"}
+              </small>
+              <code>{t.id}</code>
+              {t.error && <p className="warning">{explanation(t.error)}</p>}
+              {Object.entries(t.arguments).map(([k, v]) => (
+                <p key={k}>
+                  {k.replaceAll("_", " ")} ·{" "}
+                  {e.sources[String(v)] ?? JSON.stringify(v)}
+                </p>
+              ))}
+              <Numbers
+                data={
+                  r.numerical_results.find((n) => n.result_id === t.id)?.data ??
+                  Object.fromEntries(
+                    Object.entries(t.output ?? {}).filter(
+                      ([, v]) =>
+                        typeof v !== "object" && String(v).length < 200,
+                    ),
+                  )
+                }
+              />
+              <Disclosure
+                title="Technical details"
+                hint="Recorded parameters and tool output"
+              >
+                <pre>{JSON.stringify(t, null, 2)}</pre>
+              </Disclosure>
+            </article>
+          ))
+        ) : r.numerical_results.length ? (
+          r.numerical_results.map((n) => (
+            <article key={n.result_id}>
+              {n.tool}
+              <code>{n.result_id}</code>
+              <Numbers data={n.data} />
+            </article>
+          ))
+        ) : (
+          <p>No tool results were recorded.</p>
+        ))}
+      {view === 1 &&
+        (citations.length ? (
+          citations.map((c, i) => (
+            <article className="trace" key={i}>
+              <strong>
+                {e?.sources[c.source_id] ?? c.source_id} · Page {c.page}
+              </strong>
+              <p>{c.finding}</p>
+              <small>Source match validated</small>
+              <code>{c.result_id}</code>
+            </article>
+          ))
+        ) : (
+          <p>No validated page citations for this mission.</p>
+        ))}
+      {view === 2 && (
+        <>
+          {r.report?.application_checks?.map((c) => (
+            <p key={c}>Application check passed · {c}</p>
+          ))}
+          {Object.entries(r.operations ?? {}).map(([k, v]) => (
+            <div className="between" key={k}>
+              {k.replaceAll("_", " ")}
+              <Badge s={v} />
+            </div>
+          ))}
+          <h4>Verifier review</h4>
+          {e?.checks.length ? (
+            e.checks.map((c, i) => (
+              <article key={i} className="trace">
+                <Badge s={c.status} /> {c.mandatory ? "Mandatory" : "Advisory"}{" "}
+                · {c.description}
+                <p>{c.observed_result}</p>
+                <small>{c.verification_method}</small>
+              </article>
+            ))
+          ) : (
+            <p>No individual verifier checks available.</p>
+          )}
+        </>
+      )}
+    </Disclosure>
+  );
+}
 function Findings({ r }: { r: Result }) {
   const report = r.report,
     files = useLoad(useCallback(() => api.files(r.mission_id), [r.mission_id]));
@@ -623,10 +834,12 @@ function Findings({ r }: { r: Result }) {
         )}
         <h4>AI review</h4>
         {report?.numbers_checked && r.status === "completed" ? (
-          <details>
-            <summary>No unresolved review issues · Raw AI assessments</summary>
+          <Disclosure
+            title="Raw AI assessments"
+            hint="Advisory judgments before application checks"
+          >
             Critic {r.review_verdict} · Verifier {r.verification_verdict}
-          </details>
+          </Disclosure>
         ) : (
           <div className="row">
             Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
@@ -656,71 +869,64 @@ function Findings({ r }: { r: Result }) {
         )}
         {warnings.length > 0 && (
           <>
-            <details>
-              <summary>Advisory model observations ({warnings.length})</summary>
+            <Disclosure
+              title="Advisory model observations"
+              hint="Review notes may differ from validated findings"
+            >
               {warnings.map((n) => (
                 <p key={n}>{n}</p>
               ))}
-            </details>
+            </Disclosure>
           </>
         )}
       </section>
-      <details className="citations" open={!report?.numbers_checked}>
-        <summary>Tool evidence & citations</summary>
-        {report?.validated_research
-          ?.flatMap((s) => s.findings)
-          .map((c, i) => (
-            <article key={i} className="panel">
-              {c.finding}
-              <small>
-                Page {c.page} · {c.source_id} · {c.result_id}
-              </small>
-            </article>
-          ))}
-        <div className="grid2">
-          {r.numerical_results.map((n) => (
-            <article className="panel" key={n.result_id}>
-              <h3>{n.tool.replaceAll("_", " ")}</h3>
-              <code>{n.result_id}</code>
-              <Numbers data={n.data} />
-            </article>
-          ))}
-        </div>
-      </details>
-      {report && (
-        <details open={!report.numbers_checked && r.status === "completed"}>
-          <summary>
-            {report.numbers_checked || r.status === "completed"
-              ? "Report summary"
-              : "Unverified report text · May conflict with tool evidence"}
-          </summary>
-          <p>{report.executive_summary}</p>
-          {report.key_findings?.map((t, i) => (
-            <p key={i}>{t}</p>
-          ))}
-          {report.sections?.map((s, i) => (
-            <details key={i}>
-              <summary>{s.heading}</summary>
-              <p>{s.content}</p>
-            </details>
-          ))}
-        </details>
-      )}
       <h3>
         Deliverables{files.data ? " (" + files.data.length + " available)" : ""}
       </h3>
       <Notice {...files} />
-      {files.data?.length === 0 && <p>No authorized files available.</p>}
+      {files.data?.length === 0 && (
+        <p>
+          {r.evidence?.requested
+            ? "Requested files could not be delivered. Check the execution log."
+            : "No files available. PDF and chart delivery were not requested."}
+        </p>
+      )}
       <div className="grid2 downloads">
         {files.data?.map((f) => (
           <FileCard
             key={f.artifact_id}
             id={r.mission_id}
             file={f}
+            result={r}
             status={r.status}
           />
         ))}
       </div>
+      <Explorer r={r} />
+      {report && (
+        <Disclosure
+          icon={FileText}
+          title="Report summary"
+          hint={
+            report.evidence_only
+              ? "Evidence only · Reporting failed"
+              : r.status === "completed"
+                ? "Summary and supporting sections"
+                : "Unverified text · Compare against the evidence"
+          }
+          initial={!report.numbers_checked && r.status === "completed"}
+        >
+          <p>{report.executive_summary}</p>
+          {report.key_findings?.map((t, i) => (
+            <p key={i}>{t}</p>
+          ))}
+          {report.sections?.map((s, i) => (
+            <Disclosure key={i} title={s.heading} hint="Report section">
+              <p>{s.content}</p>
+            </Disclosure>
+          ))}
+        </Disclosure>
+      )}
     </>
   );
 }
@@ -774,10 +980,12 @@ function Numbers({ data }: { data: Record<string, unknown> }) {
 }
 function FileCard({
   file: f,
+  result,
   id,
   status,
 }: {
   file: Artifact;
+  result: Result;
   id: string;
   status: string;
 }) {
@@ -793,15 +1001,40 @@ function FileCard({
     set(href);
     return () => URL.revokeObjectURL(href);
   }, [blob.data]);
+  const [excerpt, setExcerpt] = useState("");
+  const csv = f.filename.toLowerCase().endsWith(".csv");
   const image = f.media_type === "image/png",
     pdf = f.media_type === "application/pdf";
   return (
     <article className="panel">
       <div className="between">
         <div>
-          <strong>{f.filename}</strong>
+          <h3>
+            {image ? <ChartColumn /> : <FileText />}{" "}
+            {image
+              ? "Comparison Chart"
+              : pdf
+                ? result.report?.evidence_only
+                  ? "Research Evidence Report"
+                  : result.evidence?.findings.length
+                    ? "Document Research Report"
+                    : result.report?.report_title || "Analysis Report"
+                : result.evidence?.tools.some(
+                      (t) =>
+                        t.tool === "clean_dataset" && t.status === "succeeded",
+                    )
+                  ? "Cleaned Dataset"
+                  : "Dataset Export"}
+          </h3>
           <small>
-            {f.media_type} · {size(f.size_bytes)} · Integrity checked ·{" "}
+            {f.filename.split(".").pop()?.toUpperCase()} · {size(f.size_bytes)}{" "}
+            ·{" "}
+            {url
+              ? "Available · Integrity checked"
+              : blob.error
+                ? "Unavailable"
+                : "Checking integrity"}{" "}
+            ·{" "}
             {status === "completed"
               ? "Completed mission"
               : status.replaceAll("_", " ")}
@@ -809,8 +1042,22 @@ function FileCard({
         </div>
         {url && (
           <div className="row">
-            {(image || pdf) && (
-              <button onClick={() => dialog.current?.showModal()}>
+            {(image || pdf || csv) && (
+              <button
+                onClick={() => {
+                  dialog.current?.showModal();
+                  if (csv && blob.data)
+                    void blob.data
+                      .slice(0, 8192)
+                      .text()
+                      .then(setExcerpt)
+                      .catch(() =>
+                        setExcerpt(
+                          "Preview unavailable. Download to inspect the file.",
+                        ),
+                      );
+                }}
+              >
                 <Expand /> Preview
               </button>
             )}
@@ -834,14 +1081,23 @@ function FileCard({
             <img src={url} alt={f.filename} />
           ) : pdf ? (
             <iframe title={f.filename} src={url} />
+          ) : csv ? (
+            <>
+              <small>CSV preview · First 8 KB</small>
+              <pre className="overflow-auto">{excerpt}</pre>
+            </>
           ) : null)}
       </dialog>
-      {!!f.source_refs.length && (
-        <details>
-          <summary>Source references</summary>
-          <code>{f.source_refs.join(" · ")}</code>
-        </details>
-      )}
+      <Disclosure
+        title="Source references"
+        hint="Artifact name and evidence IDs"
+      >
+        <code>{f.filename}</code>
+        <code>{f.artifact_id}</code>
+        {f.source_refs.map((ref) => (
+          <code key={ref}>{result.evidence?.sources[ref] ?? ref}</code>
+        ))}
+      </Disclosure>
     </article>
   );
 }

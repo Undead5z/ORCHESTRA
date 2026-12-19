@@ -1,0 +1,8 @@
+id,name,city,email
+1," Ada ",Pune,ada@example.org
+2,Bo," Delhi ",bo@example.org
+2,Bo," Delhi ",bo@example.org
+3,Cam,Pune,
+4,Di," Kochi",di@example.org
+5," Eve ",Pune,
+6,Fay,Delhi,fay@example.org

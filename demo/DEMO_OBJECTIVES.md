@@ -1,5 +1,7 @@
 # Presentation inputs
 
+See the [six presentation recipes](../docs/PRESENTATION_DEMO_GUIDE.md) for current objectives, output switches and independent checks. Earlier run outcomes below are historical.
+
 ## Sales analysis
 
 Attach `sales_demo.csv` and select both PDF report and comparison chart.

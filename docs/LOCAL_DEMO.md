@@ -1,5 +1,7 @@
 # College presentation guide
 
+See the [six presentation recipes](../docs/PRESENTATION_DEMO_GUIDE.md) for current objectives, output switches and independent checks. Earlier run outcomes below are historical.
+
 1. Start Ollama and double-click **start.cmd**. Open http://localhost:5173. In Settings show the local model and backend readiness.
 2. Explain the six roles in Agents & Tools. Open Mission Control and choose **Analyze a CSV dataset**.
 3. Attach [sales_demo.csv](../demo/sales_demo.csv). Use the [analysis objective](../demo/DEMO_OBJECTIVES.md). Check both deliverables. Starting a new mission uses local inference. Use the [recorded live run](FINAL_VERIFICATION.md) to present without generating again.
