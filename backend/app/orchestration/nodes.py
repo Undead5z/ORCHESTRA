@@ -10,6 +10,8 @@ from app.core.llm import LLMClient, LLMError, request_meter
 from app.core.exceptions import AgentExecutionException
 from app.services.workspace_service import WorkspaceError
 from app.orchestration.governance import review_objective, reconcile
+from app.orchestration.checks import verify_operations
+from app.orchestration.numeric import assess_requirements
 from app.orchestration.csv_steps import csv_steps, recap
 from app.orchestration.numeric import candidate as numeric_candidate, verify_numbers, assessment, render
 from app.orchestration.requirements import accepts, covers, required_tools, grouped_analysis, grouped_findings
@@ -310,7 +312,15 @@ class OrchestrationNodes:
                     arguments["file_id"] = completed_steps[-1].artifacts[0].artifact_id
                 payload.operations_covered = False
                 payload.outstanding_tools = [name]
-                payload.available_tools = [t for t in tools if t.tool_id == name]
+                payload.available_tools = [t.model_copy(deep=True) for t in tools if t.tool_id == name]
+                if name == "group_data":
+                    # The same tool may satisfy several distinct grouping requirements.
+                    for tool in payload.available_tools:
+                        fields = tool.arguments_schema["properties"]
+                        fields["group_by"] = {"type": "array", "minItems": 1, "maxItems": 1,
+                                              "items": {"type": "string", "enum": arguments["group_by"]}}
+                        for field in ("operation", "column"):
+                            fields[field] = {"type": "string", "enum": [arguments[field]]}
                 payload.constraints.append(f"Request this operation only: {name} {arguments}.")
             metrics.agent_calls += 1
             emit(Event.AGENT_STARTED)
@@ -487,6 +497,9 @@ class OrchestrationNodes:
         runtime.event(MissionEventType.REVIEW_STARTED, "Critic review started.")
         try:
             runtime.checked_analysis = verify_numbers(runtime, self.tool_executor)
+            verified = verify_operations(runtime, self.tool_executor, self.context.validated_research(runtime))
+            if verified and verified["kind"] == "csv":
+                runtime.checked_analysis = verified
         except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, OSError, WorkspaceError):
             runtime.fail("evidence_mismatch", "Source data and numerical evidence could not be reconciled.")
             return self._state(runtime)
@@ -627,13 +640,37 @@ class OrchestrationNodes:
         if complete_tasks and runtime.report is not None:
             try:
                 numerical = verify_numbers(runtime, self.tool_executor)
+                verified = verify_operations(runtime, self.tool_executor, self.context.validated_research(runtime))
             except (ValueError, KeyError, TypeError, IndexError, ArithmeticError, OSError, WorkspaceError):
                 runtime.fail("evidence_mismatch", "The analysis could not be confirmed against its input.")
                 return self._state(runtime)
-            if numerical and assessment(runtime, numerical):
+            structured = numerical and assessment(runtime, numerical)
+            if verified:
+                research = verified["kind"] == "research"
+                subjects = {"references", "citations"} if research else {"references", *verified["subjects"]}
+                report["application_checks"] = verified["checks"]
+                structured = assess_requirements(runtime, subjects, verified["missing"])
+                if structured and research:
+                    # Only publish the application-rendered, page-bound candidate.
+                    summaries = self.context.validated_research(runtime)
+                    if not report.get("evidence_only"):
+                        report.update(report_title="Document Research Report",
+                                      executive_summary="Findings from the supplied documents",
+                                      key_findings=[s.rendered_summary for s in summaries],
+                                      verified_conclusions=[], sections=[], recommendations=[])
+                    if not report.get("evidence_only") and (incomplete or report.get("unverified_findings")):
+                        report["unresolved"].append("Report verification remains incomplete.")
+            if not numerical and not verified and runtime.tool_results:
+                # Other tool-backed tasks have no independent semantic validator.
+                # Trust task coverage only; any substantive objection stays blocking.
+                structured = assess_requirements(runtime, set())
+                if structured and (incomplete or report.get("unverified_findings")):
+                    report["unresolved"].append("Report verification remains incomplete.")
+            if structured:
                 # The verifier's application checks and scoped qualitative issues
                 # are separate. A numerical opinion cannot change either result.
-                partial = bool(conditions["unsupported"] or mandatory_not_passed or report["unresolved"])
+                partial = bool(conditions["unsupported"] or mandatory_not_passed or critical_review_issue
+                               or report["unresolved"] or review.get("missing_requirements"))
                 resolved = bool(report["review_warnings"])
             else:
                 resolved = reconcile(runtime, bool(numerical))

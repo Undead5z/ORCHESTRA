@@ -64,6 +64,8 @@ def decision_contract(tools, files, observations, local, covered=False, pending=
             if any("operations" in t.arguments_schema.get("properties",{}) for t in tools):
                 fields["operations"] = {"type":"array","items":{"type":"object","additionalProperties":True}}
             props["arguments"] = {"type":"object","properties":fields,"additionalProperties":False}
+            if pending and len(tools) == 1 and tools[0].tool_id == "group_data":
+                props["arguments"]["required"] = ["file_id", "group_by", "column", "operation"]
             if results:
                 # Keep only actual dispatcher IDs in the local evidence grammar.
                 schema["properties"]["evidence_references"]["items"]["enum"] = results

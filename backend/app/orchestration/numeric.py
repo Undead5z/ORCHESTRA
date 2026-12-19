@@ -122,7 +122,6 @@ def verify_numbers(runtime, executor):
 def assessment(runtime, facts):
     """A checked fact never depends on how a model describes it."""
     report = runtime.report
-    request = runtime.definition.input
     verified = ["Source identity and schema", "Row count and statistics",
                 "Grouped values", "Ranking, highest and lowest groups", "Evidence references"]
     report["application_checks"] = verified
@@ -134,21 +133,39 @@ def assessment(runtime, facts):
                   methodology="Independent aggregation of the registered CSV and comparison with tool records.")
     task, = runtime.tasks.values()
     task.output["numeric_findings"] = lines
-    if any(review.get("observations") is None for review in (runtime.critic, runtime.verification)):
+    return assess_requirements(runtime, {"statistics", "groups", "ranking", "references"})
+
+
+def assess_requirements(runtime, owned, missing=()):
+    """Scope objections to requirements. Never use prose to decide polarity."""
+    report = runtime.report
+    reviews = runtime.critic, runtime.verification
+    if any(review.get("observations") is None for review in reviews):
         return False
-    observations = []
-    unresolved = []
-    owned = {"statistics", "groups", "ranking", "references", "presentation"}
+    request = runtime.definition.input
+    owned = owned | {"presentation"}
     if request.pdf_report or request.comparison_chart:
-        owned.add("delivery")
-    for review in (runtime.critic, runtime.verification):
-        for item in review["observations"]:
-            if item["subject"] in owned:
-                observations.append(item["observation"])
-            else:
-                unresolved.append(item["observation"])
+        owned.add("delivery")  # Publication must still pass before terminal success.
+    unresolved = []
+    if missing:
+        unresolved.append("Some supplied sources have no validated citations.")
     if request.constraints or request.requested_deliverables or request.success_criteria.required_deliverables:
         unresolved.append("Additional requirements need independent review.")
-    report.update(review_warnings=list(dict.fromkeys(observations)),
-                  unresolved=list(dict.fromkeys(unresolved)), limitations=[], unverified_findings=[])
+    notes = []
+    for review in reviews:
+        for item in review["observations"]:
+            notes.append(item["observation"])
+            if item["outcome"] in {"failed", "unverified"} and item["subject"] not in owned:
+                unresolved.append({
+                    "unsupported_claim": "A claim needs supporting evidence.",
+                    "coverage": "The requested scope needs further verification.",
+                    "unverified_requirement": "A requested requirement needs further verification.",
+                }.get(item["subject"], "A review concern falls outside the independent checks."))
+    if report.get("evidence_only"):
+        unresolved.append("The Reporter could not produce a validated summary.")
+    report.update(review_warnings=list(dict.fromkeys(notes)),
+                  unresolved=list(dict.fromkeys(unresolved)))
+    if "groups" in owned or "cleaning" in owned:
+        # The application replaces the model's proposed text in full for CSV.
+        report.update(limitations=[], unverified_findings=[])
     return True

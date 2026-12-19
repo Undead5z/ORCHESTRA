@@ -31,6 +31,22 @@ class ReportingAgent(BaseAgent[ReportingInput, ReportingOutput]):
 
         # Validate semantic constraints inside the existing metered retry loop.
         class CitedReport(ReportingOutput):
+            @classmethod
+            def model_json_schema(cls, **kwargs):
+                schema = super().model_json_schema(**kwargs)
+                for target in (schema, schema["$defs"]["ReportSection"]):
+                    refs = target["properties"]["evidence_references"]
+                    if payload.source_references:
+                        refs["items"]["enum"] = list(dict.fromkeys(payload.source_references))
+                    else:
+                        refs["maxItems"] = 0
+                artifacts = schema["properties"]["artifact_references"]
+                if payload.artifact_references:
+                    artifacts["items"]["enum"] = payload.artifact_references
+                else:
+                    artifacts["maxItems"] = 0
+                return schema
+
             @model_validator(mode="after")
             def enforce_sources(report):
                 verification = payload.verification_results

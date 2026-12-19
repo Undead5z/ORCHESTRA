@@ -1,5 +1,6 @@
 """Role-scoped context construction; no unbounded transcript forwarding."""
 from __future__ import annotations
+import re
 from app.schemas.tasks import ExecutionInput, ManagerInput, TaskDefinition, ToolDefinition, ToolExecutionResult
 
 class MissionContextBuilder:
@@ -26,6 +27,11 @@ class MissionContextBuilder:
             if len(runtime.inputs) == 1 and "pdf" in objective and not any(
                     word in objective for word in ("metadata", "page count", "inspect", "list files", "size")):
                 readers = {"read_pdf"}
+                # A citation-only summary requires the page-aware research contract.
+                if ("read_pdf" in mapping.get("researcher", [])
+                        and re.search(r"\b(?:summar\w*|findings|citations?|page references?)\b", objective)
+                        and not re.search(r"\b(?:calculat\w*|comput\w*|total\w*|sum|average|rank\w*|arithmetic|convert\w*|export\w*)\b", objective)):
+                    mapping = {"researcher": ["read_pdf"]}
             for role, tools in mapping.items():
                 mapping[role] = [name for name in tools if name in readers or
                                  "file_id" not in self.tool_registry.get(name).input_model.model_fields

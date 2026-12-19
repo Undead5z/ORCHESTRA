@@ -91,6 +91,11 @@ export type Result = {
   review_verdict?: string;
   verification_verdict?: string;
   evidence?: {
+    reviews?: {
+      role: string;
+      summary: string;
+      observations: { subject: string; outcome: string; observation: string }[];
+    }[];
     requested: boolean;
     sources: Record<string, string>;
     findings: {

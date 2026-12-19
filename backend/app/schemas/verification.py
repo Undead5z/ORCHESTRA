@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -163,28 +164,60 @@ class Assessment(BaseModel):
     """The subject identifies which authority owns the check."""
     subject: str
     observation: str = Field(min_length=1)
+    # Archived topic-only objections remain conservative. New generation requires an outcome.
+    outcome: Literal["passed", "advisory", "failed", "unverified"] = "unverified"
+
+    @property
+    def disputed(self):
+        return self.outcome in {"failed", "unverified"}
 
 
 class AnalysisReview(BaseModel):
     summary: str = Field(min_length=1)
     observations: list[Assessment]
 
-    @classmethod
-    def model_json_schema(cls, **kwargs):
-        schema = super().model_json_schema(**kwargs)
-        schema["$defs"]["Assessment"]["properties"]["subject"]["enum"] = [
-            "statistics", "groups", "ranking", "references", "delivery",
-            "presentation", "unsupported_claim", "unverified_requirement", "other",
-        ]
-        return schema
+
+def scoped_review(payload: CriticInput | VerificationInput) -> bool:
+    return bool(payload.checked_analysis or payload.validated_research
+                or any(tool.trusted and tool.output_reference for tool in payload.tool_results))
+
+
+def review_contract(output, payload):
+    """Only offer checks that apply to this candidate, never an entire tool catalogue."""
+    analysis = payload.checked_analysis or {}
+    subjects = ["coverage", "references", "unsupported_claim", "unverified_requirement", "presentation"]
+    if payload.validated_research:
+        subjects.append("citations")
+    if analysis.get("statistics"):
+        subjects.extend(["statistics", "groups", "ranking"])
+    if analysis.get("kind") == "csv":
+        subjects.extend(analysis["subjects"])
+
+    class ScopedReview(output):
+        @classmethod
+        def model_json_schema(cls, **kwargs):
+            schema = AnalysisReview.model_json_schema(**kwargs)
+            item = schema["$defs"]["Assessment"]
+            item["required"].append("outcome")
+            item["properties"]["outcome"].pop("default", None)
+            item["properties"]["subject"]["enum"] = subjects
+            return schema
+
+    return ScopedReview
+
+
+REVIEW_INSTRUCTIONS = (
+    "Review only the requested work. Do not require optional operations or future file publication. "
+    "Give a short summary and concise observations. Use passed for supported findings, advisory "
+    "for suggestions, failed for a demonstrable defect and unverified for a specific unmet "
+    "requirement. State the exact claim or missing requirement for each objection. "
+    "Use coverage to assess completeness of the supplied candidate. Application checks "
+    "are carried forward automatically. Omit irrelevant subjects."
+)
 
 
 class AnalysisCriticOutput(CriticOutput):
     observations: list[Assessment] | None = None
-
-    @classmethod
-    def model_json_schema(cls, **kwargs):
-        return AnalysisReview.model_json_schema(**kwargs)
 
     @model_validator(mode="before")
     @classmethod
@@ -193,18 +226,14 @@ class AnalysisCriticOutput(CriticOutput):
             return value
         review = AnalysisReview.model_validate(value)
         return dict(review_summary=review.summary, observations=review.observations,
-                    verdict="revision_required" if review.observations else "approved",
+                    verdict="revision_required" if any(i.disputed for i in review.observations) else "approved",
                     issues=[dict(issue_id=f"review_{i}", category=item.subject, severity="medium",
                                  description=item.observation, required_correction="Check referenced requirement")
-                            for i, item in enumerate(review.observations)])
+                            for i, item in enumerate(review.observations) if item.disputed])
 
 
 class AnalysisVerificationOutput(VerificationOutput):
     observations: list[Assessment] | None = None
-
-    @classmethod
-    def model_json_schema(cls, **kwargs):
-        return AnalysisReview.model_json_schema(**kwargs)
 
     @model_validator(mode="before")
     @classmethod
@@ -213,6 +242,6 @@ class AnalysisVerificationOutput(VerificationOutput):
             return value
         review = AnalysisReview.model_validate(value)
         return dict(verification_summary=review.summary, observations=review.observations,
-                    verdict="inconclusive" if review.observations else "passed",
-                    unverified_claims=[item.observation for item in review.observations],
+                    verdict="inconclusive" if any(i.disputed for i in review.observations) else "passed",
+                    unverified_claims=[item.observation for item in review.observations if item.disputed],
                     recommended_next_action="Apply the independent checks")

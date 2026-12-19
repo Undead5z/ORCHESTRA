@@ -2,7 +2,7 @@ from app.agents.base import BaseAgent
 from app.agents.prompts.verifier import SYSTEM_PROMPT, VERSION
 from app.core.exceptions import AgentExecutionException
 from app.schemas.agents import AgentCapability, AgentRole, PermissionMetadata
-from app.schemas.verification import CheckStatus, VerificationInput, VerificationOutput, VerificationVerdict
+from app.schemas.verification import scoped_review, CheckStatus, VerificationInput, VerificationOutput, VerificationVerdict
 
 
 class VerificationAgent(BaseAgent[VerificationInput, VerificationOutput]):
@@ -24,7 +24,7 @@ class VerificationAgent(BaseAgent[VerificationInput, VerificationOutput]):
     max_tokens_setting_name = "verification_max_output_tokens"
 
     def validate_output(self, output: VerificationOutput, payload: VerificationInput) -> None:
-        if payload.checked_analysis and getattr(output, "observations", None) is not None:
+        if scoped_review(payload) and getattr(output, "observations", None) is not None:
             # Keep application checks out of model control.
             output.checks = [check.model_copy(deep=True) for check in payload.deterministic_checks]
             return
@@ -39,16 +39,14 @@ class VerificationAgent(BaseAgent[VerificationInput, VerificationOutput]):
 
 
     def response_contract(self, payload):
-        from app.schemas.verification import AnalysisVerificationOutput
-        return AnalysisVerificationOutput if payload.checked_analysis else self.output_model
+        from app.schemas.verification import AnalysisVerificationOutput, review_contract
+        if scoped_review(payload):
+            return review_contract(AnalysisVerificationOutput, payload)
+        return self.output_model
 
     def build_user_message(self, payload):
+        from app.schemas.verification import REVIEW_INSTRUCTIONS
         message = super().build_user_message(payload)
-        if not payload.checked_analysis:
-            return message
-        return message.replace("Analyze this validated agent input.",
-            "Review this structured analysis. Return a summary and observations with a subject. "
-            "Statistics, groups, ranking and references have independent application checks. "
-            "Label concerns about these under their exact subject. Reserve unsupported_claim and "
-            "unverified_requirement for substantive qualitative claims or requirements outside these checks. "
-            "Use an empty observations list when there are no concerns.")
+        if scoped_review(payload):
+            return message.replace("Analyze this validated agent input.", REVIEW_INSTRUCTIONS)
+        return message

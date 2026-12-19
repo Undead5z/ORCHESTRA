@@ -1,4 +1,35 @@
-# Final verification · 17 December 2026
+# Mission finalization verification · 19 December 2026
+
+## Investigation
+
+Before starting isolated servers, GET /api/missions on the existing local backend returned HTTP 200 with an empty array. The original mission and raw responses were unavailable. The original topic assignment cannot be confirmed. The prior numerical fix verified the CSV but treated every observation as a defect. Critic and Verifier adapters synthesized revision and inconclusive labels from nonempty lists. A topic outside the independently checked set then sent its text straight to unresolved issues. The frontend explicitly selected completed tasks in the attention panel.
+
+New reviews carry a subject and an outcome. Application checks own only the operations actually validated. The review schema excludes unrelated operations, and the report keeps advisory assessments separate. A disputed qualitative requirement, missing evidence or failed mandatory check remains blocking. File publication and integrity checks run before terminal success. Legacy reviews without scoped assessments retain conservative reconciliation. No model, tool permission or budget changes were made.
+
+## Live acceptance
+
+Chrome selected each example, uploaded the repository sample and started a new mission through Vite, FastAPI, LangGraph and local Ollama qwen2.5:7b. No replay or test provider was used. The final accepted runs had one completed task each, approved Critic reviews, passed Verifier reviews and no unresolved issues. Each result agreed with its summary and report status. No attention panel appeared. The dashboard and history use the backend status. The separate negative-verdict cases were exercised deterministically.
+
+| Mission | Status | Generations | Tool runs | Downloads inspected |
+| --- | --- | ---: | ---: | --- |
+| Sales — mission_c1fbb1ddc720445195a2c8f66b78260c | Completed | 6 | 7 | PDF and PNG |
+| Student — mission_a71defc0727f4b3e848d4d31d6d91d4d | Completed | 7 | 7 | PDF and PNG |
+| Research — mission_05699262b6644c9385c9f7d1d19add83 | Completed | 6 | 3 | PDF |
+
+All five downloads opened. Sales totaled 272,500 with Laptop 250,000, Keyboard 13,500 and Mouse 9,000. The subject means were Math 83, Science 83 and English 81.5. Chitra led at 94. The research report contained ten source-bound excerpts including 42 Orchid deliveries on page 1 and 76 Cedar deliveries on page 2. The PDF shows source IDs and repeats excerpts in the evidence section. Source matching validates quotes, not completeness of an interpretation.
+
+Earlier diagnostic runs are included in the consumption count. An initial sales mission was partial because the model reviewed unrequested cleaning (6 generations). Student analysis initially reached awaiting tools after repeated group proposals (12). One PDF completed (7), another fell back to partial after an invalid Reporter ID (7), and one reached awaiting tools after an unrelated calculation was planned (12). Scoped review subjects, exact pending grouping arguments, registered citation choices and page-aware research planning addressed those paths. Eight live runs used 63 generation requests in total. The historical ledger remained at 79 slots. Inference is variable and the original failed session was not modified.
+
+## Automated checks
+
+- Backend regression passed with 279 tests, one skip and 22 warnings. Tests include review phrasing, negative labels, genuine qualitative concerns, recovered operations, evidence corruption and missing delivery.
+- Standalone tools passed 18/18. Python dependency check passed.
+- Both frontend attention tests passed with Node's test runner. TypeScript build mode, ESLint and Vite production build passed.
+- Session data, screenshots and downloaded outputs remain outside Git.
+
+---
+
+# Historical verification · 17 December 2026
 
 ## Submission decision
 

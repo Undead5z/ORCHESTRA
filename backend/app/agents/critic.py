@@ -1,7 +1,7 @@
 from app.agents.base import BaseAgent
 from app.agents.prompts.critic import SYSTEM_PROMPT, VERSION
 from app.schemas.agents import AgentCapability, AgentRole, PermissionMetadata
-from app.schemas.verification import CriticInput, CriticOutput
+from app.schemas.verification import scoped_review, CriticInput, CriticOutput
 
 
 class CriticAgent(BaseAgent[CriticInput, CriticOutput]):
@@ -24,16 +24,14 @@ class CriticAgent(BaseAgent[CriticInput, CriticOutput]):
 
 
     def response_contract(self, payload):
-        from app.schemas.verification import AnalysisCriticOutput
-        return AnalysisCriticOutput if payload.checked_analysis else self.output_model
+        from app.schemas.verification import AnalysisCriticOutput, review_contract
+        if scoped_review(payload):
+            return review_contract(AnalysisCriticOutput, payload)
+        return self.output_model
 
     def build_user_message(self, payload):
+        from app.schemas.verification import REVIEW_INSTRUCTIONS
         message = super().build_user_message(payload)
-        if not payload.checked_analysis:
-            return message
-        return message.replace("Analyze this validated agent input.",
-            "Review this structured analysis. Return a summary and observations with a subject. "
-            "Statistics, groups, ranking and references have independent application checks. "
-            "Label concerns about these under their exact subject. Reserve unsupported_claim and "
-            "unverified_requirement for substantive qualitative claims or requirements outside these checks. "
-            "Use an empty observations list when there are no concerns.")
+        if scoped_review(payload):
+            return message.replace("Analyze this validated agent input.", REVIEW_INSTRUCTIONS)
+        return message

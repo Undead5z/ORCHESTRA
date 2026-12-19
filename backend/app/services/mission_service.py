@@ -88,7 +88,11 @@ class MissionService:
                 arguments={k:v for k,v in meta["validated_arguments"].items()
                            if k in {"file_id","column","group_by","operation","start_page","end_page","artifact_id","operations","x","y"}},
                 output=item["data"], error=(item.get("error") or {}).get("code")))
-        evidence = dict(tools=tools, sources={k:v["filename"] for k,v in runtime.inputs.items()},
+        evidence = dict(tools=tools,
+            reviews=[dict(role=role, summary=review[key], observations=review.get("observations") or [])
+                     for role, review, key in (("Critic",runtime.critic,"review_summary"),
+                                               ("Verifier",runtime.verification,"verification_summary"))
+                     if review and key in review], sources={k:v["filename"] for k,v in runtime.inputs.items()},
             findings=[f.model_dump(mode="json") for s in MissionContextBuilder.validated_research(runtime) for f in s.findings],
             checks=(runtime.verification or {}).get("checks", []),
             requested=runtime.definition.input.pdf_report or runtime.definition.input.comparison_chart)

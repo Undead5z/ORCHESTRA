@@ -1,3 +1,4 @@
+import { attention } from "./attention";
 import { Disclosure } from "./Disclosure";
 import {
   Library,
@@ -386,6 +387,7 @@ export function Workspace({ id, results }: { id: string; results: boolean }) {
     }
   }
   if (!r) return <Notice {...load} />;
+  const needs = attention(r);
   const end = finished(r),
     show = end && results,
     events = r.events,
@@ -460,38 +462,30 @@ export function Workspace({ id, results }: { id: string; results: boolean }) {
           ))}
         </div>
       </section>
-      {end && ["failed", "partially_completed"].includes(r.status) && (
+      {end && needs.visible && (
         <section className="panel">
           <h3>What needs attention</h3>
-          {r.tasks
-            .filter((t) => t.status === "completed")
-            .map((t) => (
-              <p key={t.definition.task_id}>
-                Completed · {t.definition.description}
-              </p>
-            ))}
-          {r.events
-            .filter((e) => e.event_type === "agent_failed")
-            .slice(-1)
-            .map((e) => (
-              <p key={e.sequence}>
-                Last agent failure · {e.agent_role} ·{" "}
-                {e.metadata.diagnostic ||
-                  explanation(e.metadata.code || e.summary)}
-              </p>
-            ))}
-          <p>
-            {r.report?.evidence_only
-              ? "Evidence report only. Check the cited pages and retry reporting in a new mission."
-              : "Review the execution log and check that your files cover every requested step before retrying."}
-          </p>
+          {r.failure && (
+            <div className="warning">{explanation(r.failure.message)}</div>
+          )}
+          {needs.tasks.map((t) => (
+            <p key={t.definition.task_id}>
+              <Badge s={t.status} /> {t.definition.description}
+            </p>
+          ))}
+          {needs.checks.map((c) => (
+            <div className="warning" key={c.check_id}>
+              {c.description} · {c.status}
+            </div>
+          ))}
+          {needs.issues.map((issue) => (
+            <div className="warning" key={issue}>
+              {explanation(issue)}
+            </div>
+          ))}
         </section>
       )}
-      {(error || r.failure) && (
-        <div className="warning">
-          {error || explanation(r.failure?.message ?? "")}
-        </div>
-      )}
+      {error && <div className="warning">{error}</div>}
       {show ? (
         <Findings r={r} />
       ) : (
@@ -801,14 +795,14 @@ function Findings({ r }: { r: Result }) {
         return true;
       });
   }
-  const unresolved = distinct([
-    ...r.summary.limitations,
-    ...(report?.unresolved ?? []),
-    ...(report?.unverified_findings ?? []),
-  ]);
+  if (r.status !== "completed") distinct(attention(r).issues);
   const warnings = distinct([
-    ...(report?.review_warnings ?? []),
+    ...(r.evidence?.reviews?.some((v) => v.observations.length)
+      ? []
+      : (report?.review_warnings ?? [])),
     ...(report?.limitations ?? []),
+    ...(report?.unverified_findings ?? []),
+    ...r.summary.limitations,
   ]);
   return (
     <>
@@ -832,30 +826,36 @@ function Findings({ r }: { r: Result }) {
             <p>{report.application_checks.join(" | ")}</p>
           </>
         )}
-        <h4>AI review</h4>
-        {report?.numbers_checked && r.status === "completed" ? (
-          <Disclosure
-            title="Raw AI assessments"
-            hint="Advisory judgments before application checks"
-          >
-            Critic {r.review_verdict} · Verifier {r.verification_verdict}
-          </Disclosure>
-        ) : (
-          <div className="row">
-            Critic <Badge s={r.review_verdict || "Unavailable"} /> Verifier{" "}
-            <Badge s={r.verification_verdict || "Unavailable"} />
-          </div>
-        )}
-        {unresolved.length > 0 && (
-          <>
-            <h4>Unresolved issues</h4>
-            {unresolved.map((n) => (
-              <div className="warning" key={n}>
-                {n}
-              </div>
-            ))}
-          </>
-        )}
+        <Disclosure
+          title="AI review"
+          hint="Advisory assessments before application verification"
+        >
+          {r.evidence?.reviews?.length ? (
+            r.evidence.reviews.map((review) => (
+              <article key={review.role}>
+                <strong>
+                  {review.role} ·{" "}
+                  {(review.role === "Critic"
+                    ? r.review_verdict
+                    : r.verification_verdict
+                  )?.replaceAll("_", " ")}
+                </strong>
+                <p>{review.summary}</p>
+                {review.observations.map((item, i) => (
+                  <p key={i}>
+                    {item.subject.replaceAll("_", " ")} · {item.outcome} —{" "}
+                    {item.observation}
+                  </p>
+                ))}
+              </article>
+            ))
+          ) : (
+            <>
+              Critic {r.review_verdict ?? "Unavailable"} · Verifier{" "}
+              {r.verification_verdict ?? "Unavailable"}
+            </>
+          )}
+        </Disclosure>
         {recovered.length > 0 && (
           <>
             <h4>Recovered operations</h4>
